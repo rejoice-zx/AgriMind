@@ -23,7 +23,7 @@ const assets = computed(() => {
   const o = snapshot.value.overview
   return [{ label: '农场（含已归档）', value: o.total_farms, unit: '个' }, { label: '田块（含已归档）', value: o.total_fields, unit: '个' },
     { label: '在种批次', value: o.active_crop_plantings, unit: '个' }, { label: '农事记录', value: o.total_records, unit: '条' },
-    { label: '资料分析对话', value: o.total_conversations, unit: '个' }, { label: '标记为当前版本的知识', value: o.current_knowledge_items, unit: '条' }]
+    { label: '问答对话', value: o.total_conversations, unit: '个' }, { label: '标记为当前版本的知识', value: o.current_knowledge_items, unit: '条' }]
 })
 const formatRate = (value: number | null) => value === null ? '无已结束提问' : `${(value * 100).toFixed(1)}%`
 const formatLatency = (value: number | null) => value === null ? '无有效样本' : `${value.toFixed(2)} ms`
@@ -133,7 +133,7 @@ onBeforeUnmount(() => { active = false; ++revision })
     <p v-if="snapshot" class="data-time">读取时间：{{ new Date(snapshot.generated_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) }} · 下方数量为当前数据库中的记录，不随日期范围变化。</p>
     <div class="asset-cards"><el-card v-for="item in assets" :key="item.label" shadow="never"><strong class="app-num">{{ item.value }}</strong> <span class="asset-unit">{{ item.unit }}</span><p class="asset-label">{{ item.label }}</p></el-card></div>
     <el-card v-if="snapshot" class="period-card" shadow="never">
-      <template #header>所选期间的资料分析提问 · {{ snapshot.start_date }} 至 {{ snapshot.end_date }}</template>
+      <template #header>所选期间的农事问答提问 · {{ snapshot.start_date }} 至 {{ snapshot.end_date }}</template>
       <div class="period-values">
         <span>提问 <b class="app-num">{{ snapshot.overview.period_turns }}</b> 条</span><span>已完成 <b class="app-num">{{ snapshot.overview.completed_turns }}</b></span>
         <span>失败 <b class="app-num">{{ snapshot.overview.failed_turns }}</b></span><span>处理中 <b class="app-num">{{ snapshot.overview.pending_turns }}</b></span>
