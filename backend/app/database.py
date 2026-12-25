@@ -245,7 +245,7 @@ async def init_db():
         if not existing_farm and admin_user:
             demo_farm = Farm(
                 name="寿光现代数字果蔬示范农场",
-                description="国家级日光温室果蔬标准化数字化种植示范基地",
+                description="演示用示例农场，名称、田块和记录均为虚构",
                 province="山东省",
                 city="潍坊市",
                 district="寿光市",

@@ -37,7 +37,7 @@ import { useAuthStore } from '@/stores/auth'
 import { newRequestId } from '@/utils/requestId'
 import { draftOwnerKey } from '@/utils/scopedDraft'
 import { saveFarmingDraft, readFarmingDraft, clearFarmingDraft } from '@/utils/farmingDraft'
-import { recordKind, RECORD_TYPE_OPTIONS, PHI_MAX_DAYS } from '@/constants/agri'
+import { recordKind, isSprayRecord, needsInput, withoutHiddenInputs, RECORD_TYPE_OPTIONS, PHI_MAX_DAYS } from '@/constants/agri'
 import { errorText } from '@/utils/errorText'
 import SourceBadge from '@/components/common/SourceBadge.vue'
 import { planConfirmationReason, planExecutionLabel, markPlanItemsCompleted, planProofNeedsRenewal, renewedPlanItems, planUpdateLabel } from '@/utils/planConfirmation'
@@ -49,10 +49,10 @@ const planLoading = ref(false)
 const recordsLoading = ref(false)
 const cropLoading = ref(false)
 const applyingPlan = ref(false)
-const calendarDate = ref(new Date())
+const calendarDate = ref(new Date(`${businessDate()}T00:00:00`))
 
 const farmSelection = useFarmSelectionStore()
-const { farms, selectedFarmId } = storeToRefs(farmSelection)
+const { farms, selectedFarmId, canManage } = storeToRefs(farmSelection)
 let farmContextReady = false
 let alive = true
 watch(selectedFarmId, id => { if (farmContextReady) void handleFarmChange(id) }, { flush: 'sync' })
@@ -102,8 +102,11 @@ watch(recordForm, form => {
   }
 }, { deep: true, flush: 'sync' })
 
-// 选中的具体日期（格式 YYYY-MM-DD）
-const selectedDateStr = ref(businessDate())
+// 选中的具体日期（格式 YYYY-MM-DD）；日历点选、“今天”和切换月份都以 calendarDate 为准
+const selectedDateStr = computed(() => {
+  const day = calendarDate.value
+  return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map(part => String(part).padStart(2, '0')).join('-')
+})
 
 // 按日期索引的数据映射
 const recordsByDate = computed(() => {
@@ -149,7 +152,7 @@ async function initCalendar() {
     farmContextReady = true
     await handleFarmChange(selectedFarmId.value)
   } catch (err: any) {
-    ElMessage.error('加载农场失败: ' + (err.response?.data?.detail || err.message))
+    ElMessage.error(errorText(err, '加载农场失败，请稍后重试'))
   } finally {
     loading.value = false
   }
@@ -166,9 +169,10 @@ async function handleFarmChange(farmId: number | null) {
     const res = await getFieldsByFarm(farmId)
     if (version !== farmRequestVersion) return
     fields.value = res.data.items || []
-    if (fields.value.length > 0) {
-      selectedFieldId.value = fields.value[0].id
-      void handleFieldChange(fields.value[0].id)
+    const field = farmSelection.pickField(fields.value)
+    if (field) {
+      selectedFieldId.value = field.id
+      void handleFieldChange(field.id)
     } else {
       selectedFieldId.value = null
       farmingRecords.value = []
@@ -176,13 +180,14 @@ async function handleFarmChange(farmId: number | null) {
     }
   } catch (err: any) {
     if (version !== farmRequestVersion) return
-    ElMessage.error('加载田块失败: ' + (err.response?.data?.detail || err.message))
+    ElMessage.error(errorText(err, '加载田块失败，请稍后重试'))
   }
 }
 
 async function handleFieldChange(fieldId: number) {
   const version = ++fieldRequestVersion
   selectedFieldId.value = fieldId
+  farmSelection.rememberField(fieldId)
   currentPlan.value = null
   farmingRecords.value = []
   activeCrop.value = null
@@ -252,10 +257,6 @@ async function renewConfirmation(items: PlanItem[], fieldId: number) {
   } finally { if (version === fieldRequestVersion && planVersion === planRequestVersion) planLoading.value = false }
 }
 
-function handleDateClick(dateStr: string) {
-  selectedDateStr.value = dateStr
-}
-
 // 在日历上选了未来日期再点"记一笔"时，默认改为今天（实绩只能记已发生的事）
 function recordDateFor(day: string) { return day > businessDate() ? businessDate() : day }
 
@@ -281,25 +282,28 @@ function openAddRecordDialog() {
 
 async function submitRecord() {
   if (recordSaving.value) return
-  if (!recordForm.value.operation_content && !recordForm.value.chemical_name) {
-    ElMessage.warning('请填写农事操作说明或投入品名称')
+  const visible = withoutHiddenInputs(recordForm.value)
+  if (!visible.operation_date) { ElMessage.warning('请选择作业日期'); return }
+  if (!visible.operation_content?.trim() && !visible.chemical_name?.trim()) {
+    ElMessage.warning(needsInput(visible.record_type) ? '请填写作业内容或投入品名称' : '请填写作业内容')
     return
   }
   recordSaving.value = true
   recordForm.value.request_id ||= newRequestId()
-  const submitted = { ...recordForm.value }
+  const draft = { ...recordForm.value }
+  const submitted = withoutHiddenInputs(draft)
   const owner = draftOwnerKey(auth.user)
   try {
     const response = await createFarmingRecord(submitted)
     ElMessage.success(response.data.replayed ? '已恢复原记录，未重复登记' : '农事实绩记录已保存')
-    if (owner === draftOwnerKey(auth.user) && submitted.field_id === selectedFieldId.value && JSON.stringify(recordForm.value) === JSON.stringify(submitted)) {
+    if (owner === draftOwnerKey(auth.user) && submitted.field_id === selectedFieldId.value && JSON.stringify(recordForm.value) === JSON.stringify(draft)) {
       if (owner) clearFarmingDraft(owner, submitted.field_id)
       recordDialogVisible.value = false
     } else if (owner === draftOwnerKey(auth.user) && submitted.field_id === selectedFieldId.value && recordForm.value.request_id === submitted.request_id) {
       recordForm.value.request_id = newRequestId()
     }
   } catch (err: any) {
-    ElMessage.error('保存失败: ' + (err.response?.data?.detail || err.message))
+    ElMessage.error(errorText(err, '保存失败，请稍后重试'))
     recordSaving.value = false
     return
   }
@@ -427,6 +431,7 @@ onBeforeUnmount(() => {
         <el-button :loading="planLoading" :disabled="!selectedFieldId || applyingPlan || cropLoading"
           @click="selectedFieldId && fetchPlan(selectedFieldId, fieldRequestVersion, true)">刷新检查提醒</el-button>
         <el-button
+          v-if="canManage"
           type="primary"
           :icon="Plus"
           @click="openAddRecordDialog"
@@ -450,7 +455,6 @@ onBeforeUnmount(() => {
               <div
                 class="cell-wrapper"
                 :class="{ 'cell-active': data.day === selectedDateStr }"
-                @click="handleDateClick(data.day)"
               >
                 <div class="day-number">{{ data.day.split('-')[2] }}</div>
 
@@ -525,6 +529,7 @@ onBeforeUnmount(() => {
               <div class="task-foot">
                 <span class="task-src">{{ p.source }}</span>
                 <el-button
+                  v-if="canManage"
                   type="success"
                   size="small"
                   plain
@@ -590,13 +595,14 @@ onBeforeUnmount(() => {
           </el-select>
         </el-form-item>
 
-        <el-form-item label="作业日期">
+        <el-form-item label="作业日期" required>
           <el-date-picker
             v-model="recordForm.operation_date"
             type="date"
             placeholder="选择作业日期"
             value-format="YYYY-MM-DD"
             :disabled-date="disableFutureDate"
+            :clearable="false"
             style="width: 100%"
           />
         </el-form-item>
@@ -610,14 +616,14 @@ onBeforeUnmount(() => {
           />
         </el-form-item>
 
-        <template v-if="recordKind(recordForm.record_type).key === 'spraying'">
-          <el-form-item label="农药名称（产品标签上的完整名称）">
-            <el-input v-model="recordForm.chemical_name" placeholder="例如：250克/升嘧菌酯悬浮剂" />
+        <template v-if="needsInput(recordForm.record_type)">
+          <el-form-item :label="isSprayRecord(recordForm.record_type) ? '农药名称（产品标签上的完整名称）' : '肥料名称'">
+            <el-input v-model="recordForm.chemical_name" maxlength="100" :placeholder="isSprayRecord(recordForm.record_type) ? '例如：250克/升嘧菌酯悬浮剂' : '例如：复合肥 15-15-15'" />
           </el-form-item>
           <el-form-item label="用量">
-            <el-input v-model="recordForm.dosage" placeholder="例如：40 ml/亩" />
+            <el-input v-model="recordForm.dosage" maxlength="50" :placeholder="isSprayRecord(recordForm.record_type) ? '例如：40 ml/亩' : '例如：5 kg/亩'" />
           </el-form-item>
-          <el-form-item label="安全间隔期（天，按产品标签填写）">
+          <el-form-item v-if="isSprayRecord(recordForm.record_type)" label="安全间隔期（天，按产品标签填写）">
             <el-input-number
               v-model="recordForm.safety_interval_days"
               :min="0"

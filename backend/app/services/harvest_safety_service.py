@@ -7,6 +7,23 @@ from app.core.pesticide_standards import find_all_banned_pesticides
 from app.core.weather_policy import agriculture_today
 
 
+def harvest_safety_text(result):
+    """把核查结果写成给人看的一段话；问答依据按文字渲染，不能直接放结构化对象。"""
+    lines = []
+    for item in result['records']:
+        days = item['safety_interval_days']
+        lines.append(f"{item['date']} 施用 {item['input_name'] or '未登记药名'}，"
+                     + (f'登记间隔期 {days} 天' if days is not None else '未登记间隔期'))
+    if not lines:
+        lines.append('没有查到本批次的施药记录（没有记录不等于没有用药）'
+                     if result['status'] != 'unknown' else '没有指定种植批次，无法核查施药记录')
+    if result.get('earliest_from_recorded_intervals'):
+        lines.append(f"按已登记的间隔期推算，最早 {result['earliest_from_recorded_intervals']} 之后才可采收")
+    if result.get('expected_harvest_date'):
+        lines.append(f"登记的预计采收日期：{result['expected_harvest_date']}")
+    return '；'.join(lines) + '。以上只按录入记录推算，采收前仍需核对产品标签。'
+
+
 async def harvest_safety(db, field_id, crop_planting_id=None):
     crop = await db.get(CropPlanting, crop_planting_id) if crop_planting_id else None
     if crop is None or crop.field_id != field_id:

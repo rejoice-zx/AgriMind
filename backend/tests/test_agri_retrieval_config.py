@@ -190,12 +190,13 @@ async def test_missing_applicable_knowledge_cannot_become_risky_model_approval(t
     assert result.can_proceed is False and result.evidence_level != "knowledge"
     assert any("没有满足条件的已核验资料" in risk for risk in result.risks)
     if gap:
-        assert result.need_expert and "知识依据不足" in result.conclusion
+        # 模型的说明保留并标明来源，只是不算批准；命令式的“立即执行”仍去掉
+        assert result.need_expert and result.answer_source == "model" and result.conclusion == "模型建议执行"
         assert "立即执行" not in result.recommendations
 
 
 @pytest.mark.asyncio
-async def test_real_agent_history_keeps_config_trace_and_missing_evidence_creates_one_consultation(test_session, monkeypatch):
+async def test_real_agent_history_keeps_config_trace_and_missing_evidence_only_suggests_an_expert(test_session, monkeypatch):
     from uuid import uuid4
     from app.api.agri_agent import router as agent_router
     from app.api.agri_history import router as history_router
@@ -217,7 +218,7 @@ async def test_real_agent_history_keeps_config_trace_and_missing_evidence_create
         first = await client.post("/api/agent/decide", json=body)
         assert first.status_code == 200
         saved = first.json()
-        assert not saved["can_proceed"] and saved["need_expert"] and saved["consultation_id"]
+        assert not saved["can_proceed"] and saved["need_expert"] and saved["consultation_id"] is None
         metadata = next(row["execution_metadata"] for row in saved["tool_traces"] if row["tool_name"] == "search_agri_knowledge")
         assert metadata["effective_parameters"]["top_k"] == 2 and metadata["eligible_candidates"] == 0
         await configured(test_session, top_k=10)

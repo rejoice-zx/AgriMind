@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import AuthenticatedImage from '@/components/AuthenticatedImage.vue'
 import ConsultationReviewEditor from '@/components/ConsultationReviewEditor.vue'
+import { errorText } from '@/utils/errorText'
+import { toolLabel } from '@/constants/agri'
 import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -27,7 +29,7 @@ async function load(reset = false) {
     if (!alive || current !== revision) return
     items.value = response.data.items
     total.value = response.data.total
-  } catch { if (current === revision) ElMessage.error('加载农业咨询失败') }
+  } catch (error) { if (current === revision) ElMessage.error(errorText(error, '加载农业咨询失败')) }
   finally { if (current === revision) loading.value = false }
 }
 function select(item: AgriConsultation) { if (submitting.value) return; selected.value = item }
@@ -35,7 +37,7 @@ async function claim() {
   if (!selected.value || submitting.value) return
   submitting.value = true
   try { const id = selected.value.id; const result = await claimAgriConsultation(id); if (!alive || selected.value?.id !== id) return; selected.value = result.data; await load() }
-  catch (error: any) { ElMessage.error(error.response?.data?.detail || '接单失败') }
+  catch (error: any) { ElMessage.error(errorText(error, '接单失败')) }
   finally { submitting.value = false }
 }
 function saved(ticket: AgriConsultation) {
@@ -57,24 +59,28 @@ onBeforeUnmount(() => { alive = false; ++revision; emit('busy', false) })
       <el-button :loading="loading" @click="load()">刷新</el-button>
     </div>
     <el-table :data="items" v-loading="loading" @row-click="select">
-      <el-table-column prop="query" label="提问" show-overflow-tooltip />
-      <el-table-column label="状态" width="100"><template #default="scope">{{ label(scope.row.status) }}</template></el-table-column>
-      <el-table-column prop="assigned_expert_id" label="接单专家编号" width="130" />
+      <el-table-column prop="query" label="提问" min-width="180" show-overflow-tooltip />
+      <el-table-column label="状态" width="84"><template #default="scope">{{ label(scope.row.status) }}</template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" layout="prev, pager, next, total" :page-size="20" :total="total" @current-change="load()" />
     </aside>
     <section v-if="selected" class="consultation-detail">
       <h4>{{ selected.query }}</h4>
       <AuthenticatedImage v-if="selected.image_url" :src="selected.image_url" alt="提问者提交的现场图片" style="max-width:400px;max-height:300px" />
-      <strong>AI 分析：</strong>
+      <strong>提问时的系统分析：</strong>
       <div class="markdown-body" v-html="renderSafeMarkdown(selected.decision.conclusion)" />
+      <template v-if="selected.decision.explanation">
+        <strong>模型补充（未经核验）：</strong>
+        <div class="markdown-body" v-html="renderSafeMarkdown(selected.decision.explanation)" />
+      </template>
+      <ul v-if="selected.decision.reminders?.length"><li v-for="item in selected.decision.reminders" :key="item">{{ item }}</li></ul>
       <div v-for="risk in selected.decision.risks" :key="risk" class="markdown-body" v-html="renderSafeMarkdown(risk)" />
       <small>此处保留当时的分析；专家应核对当前天气、投入品标签和现场资料。</small>
       <el-collapse>
         <el-collapse-item title="查看原分析依据与工具记录">
           <div v-for="(item, index) in selected.decision.evidences" :key="index"><strong>{{ item.title || item.standard_no || '依据' }}：</strong><div class="markdown-body" v-html="renderSafeMarkdown(item.summary || item.content || item.desc || '')" /></div>
           <div v-for="(trace, index) in selected.decision.tool_traces" :key="index">
-            <strong>{{ trace.tool_name }} · {{ trace.status }}</strong>
+            <strong>{{ toolLabel(trace.tool_name) }} · {{ trace.status === 'success' ? '成功' : '失败' }}</strong>
             <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ JSON.stringify(trace.result_summary, null, 2) }}</pre>
           </div>
         </el-collapse-item>

@@ -32,7 +32,7 @@ function view(name, api = {}, userApi = {}, globals = {}) {
   const dependencies = {
     vue: { ...vue, onMounted(fn) { mounted.push(fn) }, onBeforeUnmount(fn) { unmounted.push(fn) } },
     pinia: { storeToRefs: vue.toRefs },
-    '@/stores/farmSelection': { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: 1 }) },
+    '@/stores/farmSelection': { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: 1, canManage: true, pickField: fields => fields[0], rememberField() {} }) },
     '@/stores/auth': { useAuthStore: () => ({ user: { id: 1, role: 'admin' }, setAuth: (...values) => sessions.push(values) }) },
     'vue-router': { useRouter: () => ({ push: path => routes.push(path) }), useRoute: () => ({ query: {} }) },
     '@/router': { getFirstAccessibleRoute: () => '/agri-chat' },

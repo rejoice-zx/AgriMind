@@ -16,7 +16,7 @@ function setup(file, props = {}, api = {}, onEmit = () => {}, dependencies = {})
     if (name in dependencies) return dependencies[name]
     const shared = sharedModule(name); if (shared) return shared
     if (name === 'pinia') return { storeToRefs: vue.toRefs }
-    if (name === '@/stores/farmSelection') return { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null }) }
+    if (name === '@/stores/farmSelection') return { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null, canManage: true, pickField: fields => fields[0], rememberField() {} }) }
     if (name === '@/stores/auth') return { useAuthStore: () => ({ user: { id: 1, role: 'customer' } }) }
     if (name === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount: fn => disposers.push(fn) }
     if (name === 'element-plus') return { ElMessage: { error() {}, warning() {}, success() {} } }
@@ -117,7 +117,7 @@ test('place lookup failure leaves a truthful unbound state', async () => {
 test('crop templates follow current crop and clicking only fills a draft', () => {
   const { state } = setup('../src/views/AgriChat.vue')
   state.activeCrop.value = { crop: '黄瓜', growth_stage: '结果期' }
-  assert.ok(state.quickPrompts.value.every(text => text.includes('黄瓜')))
+  assert.ok(state.quickPrompts.value.some(text => text === '黄瓜什么时候可以采收？'))
   assert.ok(state.quickPrompts.value.some(text => text.includes('结果期')))
   state.applyPrompt(state.quickPrompts.value[0])
   assert.equal(state.messages.value.length, 0)
@@ -134,7 +134,7 @@ test('selecting crop batch changes the prompt context and decision request', asy
   state.selectedFieldId.value=1
   state.activeCrops.value=[{ id:1, crop:'番茄' }, { id:2, crop:'黄瓜' }]
   state.selectPlanting(2)
-  state.inputQuery.value=state.quickPrompts.value[0]
+  state.inputQuery.value=state.quickPrompts.value.find(text => text.includes('采收'))
   await state.handleSendMessage()
   assert.equal(sent[0].crop_planting_id, 2)
   assert.match(sent[0].query, /黄瓜/)

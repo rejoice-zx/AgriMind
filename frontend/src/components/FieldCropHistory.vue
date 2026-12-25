@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Files } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { getCropHistory, getCropStatusHistory, reopenCrop } from '@/api/agriculture'
+import { errorText } from '@/utils/errorText'
 import { draftOwnerKey, readScopedDraft, saveScopedDraft } from '@/utils/scopedDraft'
 import { newRequestId } from '@/utils/requestId'
 import type { FieldItem, CropPlanting, CropStatusEvent } from '@/types/agriculture'
@@ -88,7 +89,7 @@ async function reopen() {
     await loadCrops(true); await loadEvents(true)
     emit('changed', response.data.crop)
   } catch (err: any) {
-    if (alive && context === revision && actor === owner.value) ElMessage.error(err.response?.data?.detail || '恢复结果未确认，请保留原编号，核对历史后重试')
+    if (alive && context === revision && actor === owner.value) ElMessage.error(errorText(err, '恢复结果未确认，请保留原编号，核对历史后重试'))
   } finally { if (alive) saving.value = false }
 }
 watch(() => [props.field.id, owner.value], () => {

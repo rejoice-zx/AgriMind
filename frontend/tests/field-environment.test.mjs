@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { Script, createContext } from 'node:vm'
+import { sharedModule } from './shared-modules.mjs'
 const require = createRequire(new URL('../package.json', import.meta.url))
 const ts = require('typescript'), vue = require('vue')
 const { parse, compileScript } = require('@vue/compiler-sfc')
@@ -26,7 +27,7 @@ function harness(api, saved = new Map()) {
       readScopedDraft: (owner, key) => saved.get(`${owner}:${key}`)
     }
   }
-  new Script(code).runInContext(createContext({ module, exports: module.exports, Date, console, require: name => dependencies[name] }))
+  new Script(code).runInContext(createContext({ module, exports: module.exports, Date, console, require: name => dependencies[name] ?? sharedModule(name) }))
   const state = scope.run(() => module.exports.default.setup(props, { expose() {}, emit: event => events.push(event) }))
   return { props, auth, state, events, messages, saved, dispose() { unmount(); scope.stop() } }
 }

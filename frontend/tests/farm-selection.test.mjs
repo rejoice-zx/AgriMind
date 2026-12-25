@@ -212,3 +212,50 @@ test('calendar save that succeeds but fails to refresh never reports a failed sa
   assert.ok(messages.some(m => m.level === 'warning' && m.text.includes('已保存')))
   page.dispose(); env.dispose()
 })
+
+test('the last viewed field is kept across pages, reloads and accounts; other farms fall back to their first field', async () => {
+  const memory = new Map(), env = environment({ memory })
+  await env.store.loadFarms()
+  const api = { getFieldsByFarm: async () => ({ data: { items: [{ id: 10 }, { id: 11 }] } }), getCropPlantings: async () => ({ data: { items: [] } }), getFarmingRecords: async () => ({ data: [] }), generateAgriPlan: async () => ({ data: { items: [] } }) }
+  const dashboard = view('Dashboard', env, api)
+  await dashboard.state.initDashboard(); await dashboard.state.handleFieldChange(11); dashboard.dispose()
+  for (const [name, init] of [['FarmingCalendar', 'initCalendar'], ['AgriChat', 'initData']]) {
+    const page = view(name, env, api)
+    await page.state[init]()
+    assert.equal(page.state.selectedFieldId.value, 11, name); page.dispose()
+  }
+  const reopened = environment({ memory })
+  assert.equal(reopened.store.pickField([{ id: 10 }, { id: 11 }]).id, 11)
+  assert.equal(reopened.store.pickField([{ id: 30 }, { id: 31 }]).id, 30)
+  reopened.auth.user = { id: 8 }
+  assert.equal(reopened.store.pickField([{ id: 10 }, { id: 11 }]).id, 10)
+  reopened.dispose(); env.dispose()
+})
+
+test('only the owner or an admin can manage the selected farm', async () => {
+  const env = environment({ list: [{ id: 1, owner_id: 7 }, { id: 2, owner_id: 9 }] })
+  await env.store.loadFarms()
+  assert.equal(env.store.canManage, true)
+  env.store.selectedFarmId = 2; assert.equal(env.store.canManage, false)
+  env.auth.user = { id: 7, role: 'admin' }; env.store.selectedFarmId = 2
+  await env.store.loadFarms(); assert.equal(env.store.canManage, true)
+  env.dispose()
+})
+
+test('calendar submits only fields visible for the final record type and refuses an empty date', async () => {
+  const env = environment(), sent = [], messages = []
+  const page = view('FarmingCalendar', env, { createFarmingRecord: async body => { sent.push({ ...body }); return { data: {} } }, getFarmingRecords: async () => ({ data: [] }), generateAgriPlan: async () => ({ data: { items: [] } }) }, messages)
+  const { state } = page
+  state.selectedFieldId.value = 10
+  const form = { field_id: 10, operation_content: '滴灌', chemical_name: '嘧菌酯', dosage: '40ml', safety_interval_days: 7 }
+  state.recordForm.value = { ...form, record_type: 'irrigation', operation_date: null }
+  await state.submitRecord(); assert.equal(sent.length, 0); assert.match(messages.at(-1).text, /作业日期/)
+  state.recordForm.value = { ...form, record_type: 'irrigation', operation_date: '2026-10-12' }
+  await state.submitRecord()
+  for (const key of ['chemical_name', 'dosage', 'safety_interval_days']) assert.equal(key in sent[0], false, key)
+  state.recordForm.value = { ...form, record_type: 'spraying', operation_date: '2026-10-12' }
+  await state.submitRecord(); assert.equal(sent[1].safety_interval_days, 7)
+  state.calendarDate.value = new Date(2026, 9, 3)
+  assert.equal(state.selectedDateStr.value, '2026-10-03')
+  page.dispose(); env.dispose()
+})

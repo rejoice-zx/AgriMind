@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { Script, createContext } from 'node:vm'
+import { sharedModule } from './shared-modules.mjs'
 const require = createRequire(new URL('../package.json', import.meta.url))
 const vue = require('vue'), ts = require('typescript')
 const { parse, compileScript } = require('@vue/compiler-sfc')
@@ -40,6 +41,7 @@ function harness(overrides = {}, { store = new Map(), initial = ticket(), accoun
       if (name === '@/api/agriHistory') return api
       if (name === '@/utils/scopedDraft') return draft
       if (name === '@/utils/validationMessage') return validation
+      const shared = sharedModule(name); if (shared) return shared
       throw Error(name)
     }
   }))

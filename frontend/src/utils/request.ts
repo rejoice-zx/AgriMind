@@ -3,6 +3,7 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import router from '@/router'
 import { validationMessage } from '@/utils/validationMessage'
+import { errorText, isHandledByPage } from '@/utils/errorText'
 import { getOrCreateGuestDeviceId } from '@/utils/guestIdentity'
 import { refreshAccessToken, recoverGuestAccess, AuthSessionChangedError, GuestIdentityChangedError, isGuestScopedChatUrl } from '@/utils/authRefresh'
 
@@ -14,6 +15,13 @@ const request = axios.create({
     'Content-Type': 'application/json'
   }
 })
+
+// 页面多半会自己提示更具体的文字；等页面的 catch 跑完，没人处理时再统一提示，避免同一个错误弹两次。
+function notifyUnlessHandled(error: AxiosError) {
+  setTimeout(() => {
+    if (!isHandledByPage(error)) ElMessage.error(errorText(error, '服务器错误，请稍后重试'))
+  }, 0)
+}
 
 // Shared single-flight token refresh (P2-STREAM / DS-22) — see utils/authRefresh.ts.
 // The raw-fetch SSE consumers await the same in-flight promise, so concurrent
@@ -140,50 +148,16 @@ request.interceptors.response.use(
           break
         }
 
-        case 403:
-          ElMessage.error('权限不足')
-          break
-
-        case 404:
-          ElMessage.error('资源不存在')
-          break
-
-        case 409:
-          ElMessage.error(data?.detail || '资源已存在')
-          break
-
-        case 422: {
-          const message = validationMessage(data?.detail)
-          if (data) data.detail = message
-          error.message = message
-          ElMessage.error(message)
-          break
-        }
-
-        case 429:
-          // Auth endpoints send a dedicated "尝试过于频繁…" detail (P2-AUTH-BOUNDS);
-          // fall back to the generic wording for the global bucket.
-          ElMessage.error(data?.detail || '请求过于频繁，请稍后重试')
-          break
-
         default:
-          // 4xx may carry an actionable business message; 5xx must never surface
-          // provider/internal detail to the user (P2-STREAM / DS-11).
-          if (status >= 400 && status < 500 && data?.detail) {
-            ElMessage.error(data.detail)
-          } else {
-            ElMessage.error('服务器错误，请稍后重试')
+          if (status === 422 && data) {
+            data.detail = validationMessage(data.detail)
+            error.message = data.detail
           }
+          notifyUnlessHandled(error)
           break
-      }
-    } else if (error.request) {
-      if (error.code === 'ECONNABORTED' || error.message?.includes('timeout')) {
-        ElMessage.error('请求超时，请稍后重试')
-      } else {
-        ElMessage.error('网络错误，请检查网络连接')
       }
     } else {
-      ElMessage.error('请求配置错误')
+      notifyUnlessHandled(error)
     }
 
     return Promise.reject(error)

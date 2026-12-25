@@ -106,27 +106,29 @@ class AgriHistoryService:
         audit("decision_started", business_request_id=request_id, owner_id=user_id, field_id=field_id,
               conversation_id=conversation_id, turn_id=turn_id)
         try:
+            # 同一对话里的前几问，让“那明天呢？”这类追问接得上
+            earlier = (await db.execute(select(AgriTurn.query, AgriTurn.decision).where(
+                AgriTurn.conversation_id == conversation_id, AgriTurn.status == "completed")
+                .order_by(AgriTurn.created_at.desc(), AgriTurn.id.desc()).limit(3))).all()
+            context = {"history": [{"query": query, "conclusion": (decision or {}).get("conclusion")}
+                                   for query, decision in reversed(earlier)]} if earlier else {}
             async with inference_budget('agent'):
-                decision = await cancellable_analysis(AgriAgentService.decide(db, request, current_user=user))
-            # A stale worker cannot overwrite an expired request or create a ticket for it.
+                decision = await cancellable_analysis(AgriAgentService.decide(db, request, current_user=user, **context))
+            # A stale worker cannot overwrite an expired request.
             active = select(User.id).where(User.id == user_id, User.auth_subject == user_subject, User.is_active.is_(True)).exists()
             result = await db.execute(update(AgriTurn).where(AgriTurn.id == turn_id, AgriTurn.status == "pending", active).values(
                 status="completed", active_conversation_id=None, updated_at=utcnow()))
             if not result.rowcount:
                 raise HTTPException(409, "本次处理已超时，请刷新历史核对")
-            ticket = None
-            if decision.need_expert:
-                ticket = AgriConsultation(id=str(uuid.uuid4()), turn_id=turn_id)
-                db.add(ticket)
+            # need_expert 只是提示；是否转交专家由用户点击决定（见 transfer_turn）
             decision.conversation_id = conversation_id
             decision.turn_id = turn_id
-            decision.consultation_id = ticket.id if ticket else None
+            decision.consultation_id = None
             await db.execute(update(AgriTurn).where(AgriTurn.id == turn_id).values(decision=decision.model_dump(mode="json")))
             await db.execute(update(AgriConversation).where(AgriConversation.id == conversation_id).values(updated_at=utcnow()))
             await db.commit()
-            bind_audit(consultation_id=decision.consultation_id)
             audit("decision_completed", business_request_id=request_id, conversation_id=conversation_id,
-                  turn_id=turn_id, field_id=field_id, consultation_id=decision.consultation_id)
+                  turn_id=turn_id, field_id=field_id)
             return decision
         except (Exception, asyncio.CancelledError) as error:
             await db.rollback()

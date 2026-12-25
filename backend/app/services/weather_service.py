@@ -27,6 +27,17 @@ _WEATHER_CACHE: Dict[Tuple[float, float, int, str], Tuple[float, Dict[str, Any]]
 _CACHE_TTL_SECONDS = 600.0
 
 
+# WMO 天气代码（Open-Meteo 使用的子集）对应的中文说明
+WMO_WEATHER = {
+    0: "晴朗", 1: "多云/阴天", 2: "多云/阴天", 3: "多云/阴天", 45: "有雾", 48: "雾凇",
+    51: "毛毛雨", 53: "毛毛雨", 55: "较密毛毛雨", 56: "冻毛毛雨", 57: "冻毛毛雨",
+    61: "小雨", 63: "中雨", 65: "大雨", 66: "冻雨", 67: "强冻雨",
+    71: "小雪", 73: "中雪", 75: "大雪", 77: "米雪",
+    80: "小阵雨", 81: "阵雨", 82: "强阵雨", 85: "小阵雪", 86: "强阵雪",
+    95: "雷阵雨", 96: "雷阵雨伴冰雹", 99: "强雷阵雨伴冰雹",
+}
+
+
 class WeatherService:
     """真实气象服务客户端"""
 
@@ -98,19 +109,7 @@ class WeatherService:
         daily_units = data.get("daily_units") or {}
 
         def wmo_to_desc(code: int) -> str:
-            if code == 0:
-                return "晴朗"
-            elif code in (1, 2, 3):
-                return "多云/阴天"
-            elif code in (45, 48):
-                return "有雾"
-            elif code in (51, 53, 55, 61, 63, 65):
-                return "小雨/阵雨"
-            elif code in (66, 67, 80, 81, 82):
-                return "中到大雨"
-            elif code in (95, 96, 99):
-                return "雷暴雨"
-            return "未知" if code is None else f"天气代码 {code}"
+            return WMO_WEATHER.get(code, "未知")
 
         def number(value, units, name, minimum=None, maximum=None):
             value = finite_number(value, minimum, maximum)

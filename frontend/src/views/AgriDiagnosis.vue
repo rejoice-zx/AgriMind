@@ -95,7 +95,7 @@ async function queryDiagnosisStatus(cancel = false) {
     if (res.data.result) acceptDiagnosis(res.data.result, pending.key)
     else ElMessage.info(res.data.message)
   } catch (err: any) {
-    if (alive && pendingDiagnosis.value?.payload.request_id === pending.payload.request_id) ElMessage.error('查询诊断状态失败: ' + (err.response?.data?.detail || err.message))
+    if (alive && pendingDiagnosis.value?.payload.request_id === pending.payload.request_id) ElMessage.error(errorText(err, '查询诊断状态失败，请稍后重试'))
   } finally { queryingDiagnosis.value = false }
 }
 function newDiagnosis() {
@@ -233,7 +233,7 @@ async function loadDiagnosisFarms() {
     farmContextReady = true
     await changeDiagnosisFarm()
   } catch (err: any) {
-    ElMessage.warning('无法加载关联农场，可继续仅诊断: ' + (err.response?.data?.detail || err.message))
+    ElMessage.warning(errorText(err, '无法加载关联农场') + '；可以继续，只做诊断不保存到田块')
   }
 }
 
@@ -251,7 +251,7 @@ async function changeDiagnosisFarm() {
     if (diagFarmId.value === farmId) diagnosisFields.value = res.data.items
   } catch (err: any) {
     if (diagFarmId.value === farmId) {
-      ElMessage.error('加载田块失败: ' + (err.response?.data?.detail || err.message))
+      ElMessage.error(errorText(err, '加载田块失败，请稍后重试'))
     }
   } finally {
     if (diagFarmId.value === farmId) fieldsLoading.value = false
@@ -291,10 +291,15 @@ async function handleCustomUpload(options: any) {
   } finally { if (alive) uploading.value = false }
 }
 
+// 服务端给的是 UTC 时间，统一按北京时间显示
+const formatTime = (value: string) => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`)
+  .toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+
 // 农户端流程进度：拍照 → 初诊 → 转专家 → 专家复核
 const farmerStep = computed(() => {
   if (!uploadedImageUrl.value) return 0
   if (!diagResult.value) return 1
+  if (diagResult.value.diagnosis_status === 'failed') return 1
   if (diagResult.value.ticket_id != null) return 3
   return 2
 })
@@ -324,7 +329,7 @@ async function startVisualDiagnosis() {
     acceptDiagnosis(res.data, key)
   } catch (err: any) {
     if (alive && owner === draftOwnerKey(auth.user) && pendingDiagnosis.value?.payload.request_id === requestId && !diagnosisWasCancelled()) {
-      ElMessage.error('诊断请求失败: ' + (err.response?.data?.detail || err.message) + '；分析可能仍在继续，请查询原结果')
+      ElMessage.error(errorText(err, '诊断请求失败') + '；分析可能仍在继续，请查询原结果')
     }
   } finally {
     if (owner === draftOwnerKey(auth.user) && pendingDiagnosis.value?.payload.request_id === requestId) diagLoading.value = false
@@ -354,7 +359,7 @@ async function fetchTickets() {
       if (tickets.value.length) await selectTicket(tickets.value[0].ticket_id)
     }
   } catch (err: any) {
-    if (alive && version === listVersion) { tickets.value = []; ticketTotal.value = 0; ElMessage.error('加载专家工单失败: ' + (err.response?.data?.detail || err.message)) }
+    if (alive && version === listVersion) { tickets.value = []; ticketTotal.value = 0; ElMessage.error(errorText(err, '加载专家工单失败，请稍后重试')) }
   } finally {
     if (alive && version === listVersion) ticketsLoading.value = false
   }
@@ -375,7 +380,7 @@ async function selectTicket(ticketId: number, internal = false) {
     const res = await getExpertTicketDetail(ticketId)
     if (alive && version === detailVersion && selectedTicketId.value === ticketId) ticketDetail.value = res.data
   } catch (err: any) {
-    if (alive && version === detailVersion) ElMessage.error('加载工单详情失败: ' + (err.response?.data?.detail || err.message))
+    if (alive && version === detailVersion) ElMessage.error(errorText(err, '加载工单详情失败，请稍后重试'))
   } finally {
     if (alive && version === detailVersion) detailLoading.value = false
   }
@@ -473,7 +478,7 @@ onMounted(() => {
     <!-- ==================== TAB 1: 农户端智能初诊 ==================== -->
     <el-steps v-if="activeTab === 'farmer'" :active="farmerStep" finish-status="success" simple class="farmer-steps" aria-label="初诊流程">
       <el-step title="上传照片" />
-      <el-step title="模型初诊" />
+      <el-step title="模型初诊" :status="diagResult?.diagnosis_status === 'failed' ? 'error' : ''" />
       <el-step title="转交专家" />
       <el-step title="专家复核" />
     </el-steps>
@@ -574,13 +579,13 @@ onMounted(() => {
             :loading="diagLoading || plantingsLoading"
             @click="startVisualDiagnosis"
           >
-            {{ pendingDiagnosis ? '提交／恢复同一诊断' : '开始图像初诊' }}
+            {{ pendingDiagnosis ? '继续／恢复这次诊断' : '开始图像初诊' }}
           </el-button>
         </el-form>
         <div v-if="pendingDiagnosis" class="pending-box">
-          <p class="form-tip">断网或关闭页面后，服务端会继续分析到处理时限；恢复草稿后可查询原结果。主动取消会保存一条失败回执。</p>
-          <el-button :loading="queryingDiagnosis" @click="queryDiagnosisStatus()">查询本次诊断</el-button>
-          <el-button :disabled="queryingDiagnosis" @click="queryDiagnosisStatus(true)">取消本次分析</el-button>
+          <p v-if="!diagResult" class="form-tip">断网或关闭页面后，服务端会继续分析到处理时限；恢复草稿后可查询原结果。主动取消会保存一条失败回执。</p>
+          <el-button v-if="!diagResult" :loading="queryingDiagnosis" @click="queryDiagnosisStatus()">查询本次诊断</el-button>
+          <el-button v-if="!diagResult" :disabled="queryingDiagnosis" @click="queryDiagnosisStatus(true)">取消本次分析</el-button>
           <el-button :disabled="diagLoading || queryingDiagnosis" @click="newDiagnosis">开始新的诊断</el-button>
         </div>
         <p v-if="diagLoading" class="form-tip">正在分析图片，通常需要数十秒，请等待结果。若网络中断，可查询本次诊断。</p>
@@ -589,7 +594,7 @@ onMounted(() => {
       <!-- 右侧：AI初诊结果看板 -->
       <div class="app-card farmer-result-card" v-loading="diagLoading">
         <h3 class="card-title"><el-icon><Search /></el-icon> 模型初诊结果 <SourceBadge kind="ai" label="模型生成 · 非确诊" /></h3>
-        <p v-if="diagResult?.processed_at" class="form-tip">保存时间：{{ diagResult.processed_at }}；{{ diagResult.replayed ? '恢复的历史结果' : '本次已保存' }}</p>
+        <p v-if="diagResult?.processed_at" class="form-tip">{{ formatTime(diagResult.processed_at) }} · {{ diagResult.diagnosis_status === 'failed' ? '失败回执已保存' : diagResult.replayed ? '恢复的历史结果' : '本次已保存' }}</p>
 
         <div v-if="!diagResult && !diagLoading" class="empty-diag-box">
           <div class="empty-icon"><el-icon :size="48"><FirstAidKit /></el-icon></div>
@@ -1496,5 +1501,11 @@ onMounted(() => {
   .uploaded-preview {
     height: 180px;
   }
+}
+
+.form-tip {
+  font-size: var(--app-text-xs);
+  color: var(--app-text-secondary);
+  margin-top: var(--app-space-1);
 }
 </style>

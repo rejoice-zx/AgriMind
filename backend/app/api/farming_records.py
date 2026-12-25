@@ -167,10 +167,13 @@ async def create_farming_record_compat(
     field_id = payload.field_id
     await FarmService.ensure_field_access(db, field_id, current_user)
 
-    rec_date = payload.record_date
+    rec_date = payload.record_date or payload.operation_date
     if not rec_date:
+        # 没带日期字段时按今天登记；明确传了空日期说明用户清空了日期，不能替他猜成今天。
+        if payload.model_fields_set & {"record_date", "operation_date"}:
+            raise HTTPException(status_code=422, detail="请选择作业日期")
         from app.core.weather_policy import agriculture_today
-        rec_date = payload.operation_date or agriculture_today()
+        rec_date = agriculture_today()
 
     desc = payload.operation_content or payload.description or "常规田间农事作业"
     chem = payload.chemical_name or payload.input_name
@@ -193,6 +196,9 @@ async def create_farming_record_compat(
                 unit = unit_part.strip()
         elif not unit:
             unit = str(dosage).strip()
+
+    if unit and len(unit) > 20:
+        raise HTTPException(status_code=422, detail="用量只填数值和单位（如 100ml/亩），说明文字请写在作业内容里")
 
     if input_amount is not None:
         try:

@@ -48,7 +48,9 @@ async def history_env(tmp_path, monkeypatch):
         db.add(field)
         await db.commit()
         calls = []
-        async def decide(db, request, current_user=None):
+        histories = []
+        async def decide(db, request, current_user=None, history=None):
+            histories.append(history)
             calls.append(request.query)
             if request.query == 'fail':
                 raise RuntimeError('internal provider detail must not be saved')
@@ -66,7 +68,7 @@ async def history_env(tmp_path, monkeypatch):
         app.dependency_overrides[get_current_user] = current_user
         async with AsyncClient(transport=ASGITransport(app, raise_app_exceptions=False), base_url='http://test') as client:
             yield SimpleNamespace(db=db, sessions=sessions, client=client, caller=caller,
-                                  users=users, field=field, calls=calls)
+                                  users=users, field=field, calls=calls, histories=histories)
     await engine.dispose()
 
 
@@ -74,17 +76,28 @@ async def ask(env, query='question', **values):
     return await env.client.post('/api/agent/decide', json={'query': query, 'request_id': str(uuid4()), **values})
 
 
+async def ask_expert(env, query='question', **values):
+    """提问后由提问者主动转交专家。"""
+    result = (await ask(env, query, **values)).json()
+    ticket = (await env.client.post('/api/agent/turns/' + result['turn_id'] + '/consultation')).json()
+    return {**result, 'consultation_id': ticket['id']}
+
+
 @pytest.mark.asyncio
-async def test_archive_replay_ownership_and_automatic_consultation(history_env):
+async def test_archive_replay_ownership_and_consultation_only_on_request(history_env):
     env = history_env
     payload = {'query': 'question', 'field_id': env.field.id, 'request_id': str(uuid4())}
     first = await env.client.post('/api/agent/decide', json=payload)
     assert first.status_code == 200, first.text
     result = first.json()
-    assert result['conversation_id'] and result['turn_id'] and result['consultation_id']
+    # 回答建议找专家时也不自动建咨询，由用户决定
+    assert result['need_expert'] and result['consultation_id'] is None
+    assert result['conversation_id'] and result['turn_id']
+    assert await env.db.scalar(select(func.count()).select_from(AgriConsultation)) == 0
     replay = await env.client.post('/api/agent/decide', json=payload)
     assert replay.json() == result
     assert env.calls == ['question']
+    result['consultation_id'] = (await env.client.post('/api/agent/turns/' + result['turn_id'] + '/consultation')).json()['id']
     page = (await env.client.get('/api/agent/conversations')).json()
     assert page['total'] == 1
     detail = (await env.client.get('/api/agent/conversations/' + result['conversation_id'])).json()
@@ -112,7 +125,7 @@ async def test_resource_denial_has_no_archive_or_model_side_effect(history_env):
 @pytest.mark.asyncio
 async def test_claim_resolve_feedback_and_duplicate_submit(history_env):
     env = history_env
-    result = (await ask(env)).json()
+    result = await ask_expert(env)
     ticket_url = '/api/agri-consultations/' + result['consultation_id']
     assert (await env.client.get('/api/agri-consultations')).status_code == 403
     assert (await env.client.post(ticket_url + '/claim')).status_code == 403
@@ -167,6 +180,7 @@ async def test_field_binding_and_changed_retry_are_rejected(history_env):
     assert followup.status_code == 200
     assert followup.json()['conversation_id'] == result['conversation_id']
     assert env.calls == ['question', 'another question']
+    assert env.histories == [None, [{'query': 'question', 'conclusion': '缺少现场数据'}]]
     assert (await ask(env, '   ')).status_code == 422
 
 
@@ -206,7 +220,7 @@ async def test_business_date_search_and_literal_wildcards(history_env):
 async def test_user_id_reuse_cannot_inherit_history(history_env):
     env = history_env
     env.caller[0] = env.users['other']  # Owns no farm; pure consultation is independent of a field.
-    result = (await ask(env)).json()
+    result = await ask_expert(env)
     reused_id = env.users['other'].id
     await env.db.execute(delete(User).where(User.id == reused_id))
     await env.db.commit()
@@ -225,7 +239,7 @@ async def test_user_id_reuse_cannot_inherit_history(history_env):
 @pytest.mark.parametrize('change', [{'is_active': False}, {'role': 'customer'}])
 async def test_expert_disable_or_demotion_requeues(history_env, change):
     env = history_env
-    result = (await ask(env)).json()
+    result = await ask_expert(env)
     env.caller[0] = env.users['expert']
     url = '/api/agri-consultations/' + result['consultation_id']
     await env.client.post(url + '/claim')
@@ -278,7 +292,7 @@ async def test_pending_request_guard_and_timeout(history_env):
 @pytest.mark.asyncio
 async def test_concurrent_claim_only_one_expert_wins(history_env):
     env = history_env
-    result = (await ask(env)).json()
+    result = await ask_expert(env)
     await env.db.commit()
     async def claim(user):
         async with env.sessions() as db:
@@ -307,7 +321,7 @@ async def test_concurrent_identical_questions_never_infer_twice_or_leave_orphan_
     assert env.calls == ['concurrent retry']
     assert await env.db.scalar(select(func.count()).select_from(AgriConversation)) == 1
     assert await env.db.scalar(select(func.count()).select_from(AgriTurn)) == 1
-    assert await env.db.scalar(select(func.count()).select_from(AgriConsultation)) == 1
+    assert await env.db.scalar(select(func.count()).select_from(AgriConsultation)) == 0
 
 
 @pytest.mark.asyncio
@@ -331,7 +345,7 @@ async def test_stale_account_cannot_create_an_archive_for_reused_user_id(history
 @pytest.mark.parametrize('change', [{'is_active': False}, {'role': 'customer'}])
 async def test_stale_expert_request_cannot_reassign_ticket_after_account_change(history_env, change):
     env = history_env
-    result = (await ask(env)).json()
+    result = await ask_expert(env)
     expert = env.users['expert']
     stale = SimpleNamespace(id=expert.id, role='expert', is_active=True, auth_subject=expert.auth_subject)
     await update_user(expert.id, UpdateUserRequest(**change), env.db, env.users['admin'])
@@ -345,7 +359,7 @@ async def test_stale_expert_request_cannot_reassign_ticket_after_account_change(
 @pytest.mark.asyncio
 async def test_backup_includes_archives_without_user_passwords(history_env):
     env = history_env
-    result = (await ask(env)).json()
+    result = await ask_expert(env)
     success, _, data = await BackupService.export_to_json(env.db)
     assert success
     assert data['agri_conversations'][0]['id'] == result['conversation_id']

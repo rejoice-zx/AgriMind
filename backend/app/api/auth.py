@@ -1,10 +1,12 @@
 """Authentication API Endpoints"""
 import asyncio
+import math
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.middleware.rate_limit import (
+    LOGIN_IP_MAX_FAILURES,
     FailureWindowLimiter,
     IssueWindowLimiter,
     client_key,
@@ -30,7 +32,7 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 # Dedicated auth budgets (P2-AUTH-BOUNDS / DS-13); module-level so they persist
 # across requests and are shared by every worker thread.
-_login_failures = FailureWindowLimiter()
+_login_failures = FailureWindowLimiter(ip_max_failures=LOGIN_IP_MAX_FAILURES)
 _guest_issues = IssueWindowLimiter()
 
 _TOO_MANY = HTTPException(
@@ -60,9 +62,11 @@ async def login(
     ip_key = ("ip", key)
     attempt_keys = (ip_key, account_key)
     if not _login_failures.begin_attempt(attempt_keys):
+        wait = _login_failures.retry_after(attempt_keys)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=_TOO_MANY.detail,
+            detail=f"登录失败次数过多，请约 {math.ceil(wait / 60)} 分钟后再试" if wait > 1 else _TOO_MANY.detail,
+            headers={"Retry-After": str(wait)},
         )
 
     user = None

@@ -90,7 +90,7 @@ test('failed and unmounted loads cannot leave a fabricated or late success', asy
   fail = true; await env.state.load()
   assert.equal(env.state.total.value, 0)
   assert.equal(env.state.records.value.length, 0)
-  assert.ok(env.messages[0].includes('controlled failure'))
+  assert.ok(env.messages[0].includes('病害记录加载失败'))
   const detail = env.state.select(1)
   env.unmount()
   finish({ data: { ticket_id: 1 } }); await detail
@@ -160,7 +160,7 @@ test('failed deletion preserves record and feedback and reports error', async ()
   assert.equal(env.state.detail.value.feedback.treatment_suggestion, '既有反馈')
   assert.equal(env.state.records.value.length, 1)
   assert.equal(env.emitted.length, 0)
-  assert.ok(env.messages[0].includes('request rejected'))
+  assert.ok(env.messages[0].includes('删除病害记录失败'))
   env.unmount()
 })
 

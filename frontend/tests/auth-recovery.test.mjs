@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { Script, createContext } from 'node:vm'
+import { sharedModule } from './shared-modules.mjs'
 
 const require = createRequire(new URL('../package.json', import.meta.url))
 const ts = require('typescript')
@@ -22,17 +23,19 @@ function harness(adapter, { guest = false, fetchImpl, publicPage = false } = {})
     clearAuth() { this.sessionVersion++; this.user = null; this.token = null; this.refreshToken = null; events.push('clear') },
   }
   const localStorage = { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) }
+  const toasts = []
   const imports = {
     axios,
     '@/stores/auth': { useAuthStore: () => store },
+    '@/utils/errorText': sharedModule('@/utils/errorText'),
     '@/utils/guestIdentity': { getOrCreateGuestDeviceId: () => 'fixture-device' },
-    'element-plus': { ElMessage: { error: () => events.push('toast') } },
+    'element-plus': { ElMessage: { error: text => { events.push('toast'); toasts.push(text) } } },
     '@/router': { __esModule: true, default: { currentRoute: { value: { meta: { public: publicPage } } }, push: () => events.push('redirect') } },
   }
   const load = file => {
     const module = { exports: {} }
     new Script(compile(file)).runInContext(createContext({
-      module, exports: module.exports, localStorage, console, Headers,
+      module, exports: module.exports, localStorage, console, Headers, setTimeout,
       fetch: fetchImpl ?? (() => { throw Error('unexpected real fetch') }),
       require: name => { if (!(name in imports)) throw Error(`Unexpected dependency: ${name}`); return imports[name] },
     }))
@@ -44,7 +47,7 @@ function harness(adapter, { guest = false, fetchImpl, publicPage = false } = {})
   imports['@/utils/authRefresh'] = auth
   imports['@/utils/validationMessage'] = load('../src/utils/validationMessage.ts')
   const request = load('../src/utils/request.ts').default
-  return { store, storage, events, auth, request, dispose: () => { axios.defaults.adapter = oldAdapter } }
+  return { store, storage, events, toasts, auth, request, dispose: () => { axios.defaults.adapter = oldAdapter } }
 }
 const response = (config, data = {}) => ({ status: 200, data, headers: {}, config })
 const unauthorized = config => { throw new axios.AxiosError('fixture 401', 'ERR_BAD_REQUEST', config, {}, { status: 401, data: {}, headers: {}, config }) }
@@ -227,5 +230,19 @@ test('a successful refresh keeps the rotated refresh token for the next refresh 
     env.store.token = 'account-old'
     await env.request.get('/fixture/two')
     assert.deepEqual(sent, ['refresh-1', 'refresh-2'])
+  } finally { env.dispose() }
+})
+
+test('an API error is announced once: by the page if it handles it, otherwise by the interceptor with the server reason', async () => {
+  const { errorText } = sharedModule('@/utils/errorText')
+  const denied = config => { throw new axios.AxiosError('fixture 403', 'ERR_BAD_REQUEST', config, {}, { status: 403, data: { detail: '只有所有者可以登记' }, headers: {}, config }) }
+  const env = harness(async config => denied(config))
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5))
+  try {
+    await assert.rejects(env.request.post('/fixture', {})); await settle()
+    assert.deepEqual(env.toasts, ['只有所有者可以登记'])
+    const caught = await env.request.post('/fixture', {}).catch(error => error)
+    assert.equal(errorText(caught), '只有所有者可以登记'); await settle()
+    assert.equal(env.toasts.length, 1)
   } finally { env.dispose() }
 })

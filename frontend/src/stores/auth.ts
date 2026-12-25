@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import type { User, LoginRequest } from '@/types'
 import { login as apiLogin, getCurrentUser } from '@/api/auth'
 import router from '@/router'
+import { errorText } from '@/utils/errorText'
 
 // Token storage keys
 const TOKEN_KEY = 'token'
@@ -88,14 +89,8 @@ export const useAuthStore = defineStore('auth', () => {
       setAuth(userData, access_token, refresh_token)
       return true
     } catch (err: unknown) {
-      const axiosError = err as { response?: { status?: number; data?: { detail?: string } } }
-      if (axiosError.response?.status === 401) {
-        error.value = '用户名或密码错误'
-      } else if (axiosError.response?.data?.detail) {
-        error.value = axiosError.response.data.detail
-      } else {
-        error.value = '登录失败，请稍后重试'
-      }
+      const status = (err as { response?: { status?: number } }).response?.status
+      error.value = status === 401 ? '用户名或密码错误' : errorText(err, '登录失败，请稍后重试')
       return false
     } finally {
       loading.value = false

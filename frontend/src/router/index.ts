@@ -79,7 +79,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/AgriChat.vue'),
     meta: { 
       roles: ['admin', 'cs', 'expert', 'customer'],
-      title: '农业资料分析',
+      title: '农事问答',
       icon: 'ChatDotRound',
       group: 'farm'
     }

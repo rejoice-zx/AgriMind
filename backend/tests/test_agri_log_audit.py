@@ -232,7 +232,7 @@ async def test_actual_archive_logs_links_and_replay_without_question_text(histor
     fields = rows[0].audit_fields
     assert fields['business_request_id'] == request and fields['field_id'] == env.field.id
     assert fields['request_id'] == first.headers['x-request-id']
-    assert fields['conversation_id'] == first.json()['conversation_id'] and fields['consultation_id'] == first.json()['consultation_id']
+    assert fields['conversation_id'] == first.json()['conversation_id'] and 'consultation_id' not in fields
     assert len(event_records(caplog, 'decision_replayed')) == 1
     assert all(question not in record.getMessage() for record in caplog.records if record.name == 'app.audit')
 

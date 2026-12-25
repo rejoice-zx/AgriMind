@@ -52,7 +52,7 @@ const recordsLoading = ref(false)
 const applyingPlan = ref(false)
 
 const farmSelection = useFarmSelectionStore()
-const { farms, selectedFarmId } = storeToRefs(farmSelection)
+const { farms, selectedFarmId, canManage } = storeToRefs(farmSelection)
 let farmContextReady = false
 let alive = true
 watch(selectedFarmId, id => { if (farmContextReady) void handleFarmChange(id) }, { flush: 'sync' })
@@ -138,9 +138,10 @@ async function handleFarmChange(farmId: number | null) {
     const res = await getFieldsByFarm(farmId)
     if (version !== farmRequestVersion) return
     fields.value = res.data.items || []
-    if (fields.value.length > 0) {
-      selectedFieldId.value = fields.value[0].id
-      void handleFieldChange(fields.value[0].id)
+    const field = farmSelection.pickField(fields.value)
+    if (field) {
+      selectedFieldId.value = field.id
+      void handleFieldChange(field.id)
     } else {
       selectedFieldId.value = null
       activeCrop.value = null
@@ -156,6 +157,7 @@ async function handleFarmChange(farmId: number | null) {
 async function handleFieldChange(fieldId: number) {
   const version = ++fieldRequestVersion
   selectedFieldId.value = fieldId
+  farmSelection.rememberField(fieldId)
   currentPlan.value = null
   activeCrop.value = null
   activeCrops.value = []
@@ -468,6 +470,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="header-action-btns">
                 <el-button
+                  v-if="canManage"
                   type="success"
                   size="small"
                   :loading="applyingPlan"
@@ -535,6 +538,7 @@ onBeforeUnmount(() => {
 
               <div class="task-action-col">
                 <el-button
+                  v-if="canManage"
                   type="primary"
                   size="small"
                   plain
@@ -649,7 +653,7 @@ onBeforeUnmount(() => {
   margin-bottom: var(--app-space-6);
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1440px) {
   .metrics-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -721,10 +725,8 @@ onBeforeUnmount(() => {
   color: var(--app-text-secondary);
   display: flex;
   align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-wrap: wrap;
+  gap: 2px 6px;
 }
 
 .metric-blocked {

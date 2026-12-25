@@ -1,5 +1,5 @@
 """Field context is separate from outdoor provider data and never grants work permission."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 FACILITY_LABELS = {'unknown': '设施类型未核实', 'open_field': '露地', 'greenhouse': '温室/大棚', 'tunnel': '拱棚/覆盖栽培', 'other': '其他设施'}
 OBSERVATION_MAX_AGE_MINUTES = 60  # Application freshness limit; not an agronomic standard.
@@ -37,6 +37,28 @@ def environment_context(field, observation=None, now=None):
             'outdoor_weather_applicable': facility == 'open_field', 'observation_status': status,
             'observation_max_age_minutes': OBSERVATION_MAX_AGE_MINUTES, 'latest_observation': detail,
             'notice': notice + statuses[status] + '。', 'can_approve_operation': False}
+
+
+_STATE_LABELS = {'unknown': '未知', 'open': '打开', 'closed': '关闭', 'partial': '部分',
+                 'covered': '已覆盖', 'uncovered': '未覆盖', 'not_applicable': '不适用'}
+
+
+def environment_text(context):
+    """把环境上下文写成给人看的一段话（问答依据用）。"""
+    detail = context.get('latest_observation')
+    parts = [f"设施类型：{context.get('facility_label') or '设施类型未核实'}"]
+    if detail:
+        observed = datetime.fromisoformat(detail['observed_at']).astimezone(timezone(timedelta(hours=8)))
+        temperature, humidity = detail.get('temperature'), detail.get('humidity')
+        parts.append(f"最近一次人工观测（{observed:%Y-%m-%d %H:%M}，"
+                     f"{'设施内' if detail.get('measurement_scope') == 'inside_facility' else '现场室外'}）："
+                     f"温度 {'未记录' if temperature is None else f'{temperature}℃'}，"
+                     f"湿度 {'未记录' if humidity is None else f'{humidity}%'}，"
+                     f"通风{_STATE_LABELS.get(detail.get('ventilation'), '未知')}，"
+                     f"覆盖{_STATE_LABELS.get(detail.get('covering'), '未知')}")
+        if detail.get('notes'):
+            parts.append(f"观测说明：{detail['notes']}")
+    return '；'.join(parts) + '。' + (context.get('notice') or '')
 
 
 def bind_environment_weather(weather, context):

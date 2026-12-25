@@ -18,7 +18,7 @@ function execute(source, dependencies, globals = {}) {
   } }))
   return module.exports
 }
-function chat(overrides = {}, historyOverrides = {}, globals = {}) {
+function chat(overrides = {}, historyOverrides = {}, globals = {}, confirm = async () => 'confirm') {
   const source = readFileSync(new URL('../src/views/AgriChat.vue', import.meta.url), 'utf8')
   const { descriptor } = parse(source)
   const requests = []
@@ -34,9 +34,9 @@ function chat(overrides = {}, historyOverrides = {}, globals = {}) {
   }
   const exports = execute(compileScript(descriptor, { id: 'agri-a' }).content, {
     pinia: { storeToRefs: vue.toRefs },
-    '@/stores/farmSelection': { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null }) },
+    '@/stores/farmSelection': { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null, canManage: true, pickField: fields => fields[0], rememberField() {} }) },
     vue: { ...vue, onMounted: () => {}, onBeforeUnmount: () => {} },
-    'element-plus': { ElMessage: { error: message => warnings.push(message) } },
+    'element-plus': { ElMessage: { error: message => warnings.push(message) }, ElMessageBox: { confirm } },
     '@element-plus/icons-vue': {}, '@/components/AuthenticatedImage.vue': {}, '@/api/agriculture': api,
     '@/components/FieldWeatherPanel.vue': {}, '@/components/AgriHistoryPanel.vue': {},
     '@/api/agriHistory': historyOverrides, '@/utils/requestId': { newRequestId: () => `00000000-0000-4000-8000-${String(++requestSequence).padStart(12, '0')}` },
@@ -101,6 +101,13 @@ test('manual transfer saves a real ticket id and displays returned feedback', as
   await state.refreshConsultation(message)
   assert.equal(message.consultation.answer, 'verified feedback')
   assert.equal(message.busy, false)
+})
+test('transfer asks first and does nothing when the user declines', async () => {
+  const sent = [], prompts = []
+  const { state } = chat({}, { transferAgriTurn: async id => { sent.push(id) } }, {}, async text => { prompts.push(text); throw 'cancel' })
+  const message = { id: 'turn', role: 'agent', decision: { turn_id: 'turn-id', need_expert: true } }
+  await state.consult(message)
+  assert.equal(sent.length, 0); assert.match(prompts[0], /农事记录/); assert.ok(!message.busy)
 })
 test('field switching starts a clean conversation without carrying an old image', async () => {
   const { state } = chat()
