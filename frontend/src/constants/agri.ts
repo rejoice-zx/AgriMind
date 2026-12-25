@@ -48,6 +48,16 @@ export function recordKind(type?: string | null): RecordKind {
 
 export const isSprayRecord = (type?: string | null) => recordKind(type).key === 'spraying'
 
+/** 只有施药、施肥需要填投入品和用量；安全间隔期只对施药有意义。 */
+export const needsInput = (type?: string | null) => ['spraying', 'fertilization'].includes(recordKind(type).key)
+
+/** 切换作业类型后，被隐藏的旧输入不能跟着提交（例如灌溉记录带上药名）。 */
+export function withoutHiddenInputs<T extends { record_type: string }>(form: T): T {
+  const hidden = needsInput(form.record_type) ? [] : ['chemical_name', 'dosage', 'dilution_ratio']
+  if (!isSprayRecord(form.record_type)) hidden.push('safety_interval_days')
+  return Object.fromEntries(Object.entries(form).filter(([key]) => !hidden.includes(key))) as T
+}
+
 /** 新增农事记录时可选的类型（写入值沿用前端现有的英文键，后端按同义词集合识别）。 */
 export const RECORD_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'spraying', label: '植保施药（防病/治虫）' },
@@ -60,7 +70,7 @@ export const RECORD_TYPE_OPTIONS: Array<{ value: string; label: string }> = [
 ]
 
 /** 安全间隔期输入上限（天）。只是输入防错范围，真实值以产品标签为准。 */
-export const PHI_MAX_DAYS = 90
+export const PHI_MAX_DAYS = 120
 
 /** 生育期选项：值与知识库检索的同义组对齐（backend/app/core/knowledge_contract.py STAGE_GROUPS）。 */
 export const GROWTH_STAGE_OPTIONS: Array<{ value: string; label: string }> = [
@@ -105,3 +115,14 @@ export const SOURCE_LABELS: Record<SourceKind, string> = {
   expert: '专家签署',
   knowledge: '知识库候选',
 }
+
+/** 回答处理步骤的中文名 */
+const TOOL_LABELS: Record<string, string> = {
+  get_field_info: '读取田块档案',
+  get_weather: '查询天气预报',
+  get_farming_history: '查询农事记录',
+  search_agri_knowledge: '检索知识库',
+  diagnose_crop_image: '图片初诊',
+  calculate_gdd: '计算积温'
+}
+export const toolLabel = (name: string) => TOOL_LABELS[name] || '其他处理步骤'

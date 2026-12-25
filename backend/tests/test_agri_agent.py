@@ -510,12 +510,13 @@ class TestAgriAgentServiceDecisions:
 
         assert decision.decision_type == "SPRAY_DECISION"
         assert decision.can_proceed is False
-        assert "气象风险" in decision.conclusion
+        assert "不适合打药" in decision.conclusion and decision.answer_level == "stop"
         assert "80%" in decision.conclusion
         assert len(decision.risks) >= 1
         assert any("降雨" in r or "中雨" in r for r in decision.risks)
         assert len(decision.recommendations) >= 2
-        assert len(decision.tool_traces) >= 4  # 调度了 field, weather, history, knowledge
+        # 天气规则能直接回答，不再为它检索知识库或调用模型
+        assert [trace.tool_name for trace in decision.tool_traces] == ["get_field_info", "get_weather", "get_farming_history"]
 
     @pytest.mark.asyncio
     async def test_agent_fertilization_decision(self, test_session: AsyncSession, farm_env, monkeypatch):
@@ -757,7 +758,7 @@ class TestAgriAgentAPIEndpoints:
         assert data["decision_type"] == "SPRAY_DECISION"
         assert data["conversation_id"] and data["turn_id"]
         assert data["can_proceed"] is False
-        assert "气象风险" in data["conclusion"]
+        assert "不适合打药" in data["conclusion"]
         assert "80%" in data["conclusion"]
         assert len(data["tool_traces"]) >= 3
 

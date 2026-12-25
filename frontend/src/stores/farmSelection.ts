@@ -9,20 +9,26 @@ export const useFarmSelectionStore = defineStore('farmSelection', () => {
   const auth = useAuthStore()
   const farms = ref<Farm[]>([])
   const selected = ref<number | null>(null)
+  const lastFieldId = ref<number | null>(null)
   let requestVersion = 0
   let fetchedAt = 0
   let fetchedSession: number | undefined
   const storageKey = () => auth.user ? `agrimind:selected-farm:${auth.user.id}` : null
+  const fieldStorageKey = () => auth.user ? `agrimind:selected-field:${auth.user.id}` : null
 
   watch(() => auth.user?.id, () => {
     ++requestVersion
     fetchedAt = 0
     farms.value = []
     selected.value = null
+    lastFieldId.value = null
     try {
       const key = storageKey()
       const value = key ? Number(localStorage.getItem(key)) : 0
       if (Number.isSafeInteger(value) && value > 0) selected.value = value
+      const fieldKey = fieldStorageKey()
+      const field = fieldKey ? Number(localStorage.getItem(fieldKey)) : 0
+      if (Number.isSafeInteger(field) && field > 0) lastFieldId.value = field
     } catch { /* Storage can be unavailable; keep an in-memory selection. */ }
   }, { immediate: true, flush: 'sync' })
 
@@ -62,5 +68,24 @@ export const useFarmSelectionStore = defineStore('farmSelection', () => {
     return true
   }
 
-  return { farms, selectedFarmId, loadFarms }
+  /** 记住最近看的田块，换页面后继续看同一块。 */
+  function rememberField(id: number) {
+    lastFieldId.value = id
+    try {
+      const key = fieldStorageKey()
+      if (key) localStorage.setItem(key, String(id))
+    } catch { /* 存储不可用时只在本次页面内记住。 */ }
+  }
+  /** 优先选最近看过的田块；它不在这个农场时选第一块。 */
+  function pickField<T extends { id: number }>(fields: T[]): T | undefined {
+    return fields.find(field => field.id === lastFieldId.value) ?? fields[0]
+  }
+
+  /** 当前账号能否登记或修改这个农场：所有者或管理员；专家只读。 */
+  const canManage = computed(() => {
+    const farm = farms.value.find(item => item.id === selected.value)
+    return !!farm && (auth.user?.role === 'admin' || farm.owner_id === auth.user?.id)
+  })
+
+  return { farms, selectedFarmId, loadFarms, rememberField, pickField, canManage }
 })

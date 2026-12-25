@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorText } from '@/utils/errorText'
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getDiagnosisRecords, getDiagnosisRecord, requestDiagnosisReview, deleteDiagnosisRecord } from '@/api/agriculture'
@@ -38,7 +39,7 @@ async function load() {
       await load()
     }
   } catch (err: any) {
-    if (alive && version === listVersion) { records.value = []; total.value = 0; ElMessage.error('病害记录加载失败：' + (err.response?.data?.detail || err.message)) }
+    if (alive && version === listVersion) { records.value = []; total.value = 0; ElMessage.error(errorText(err, '病害记录加载失败，请稍后重试')) }
   } finally { if (alive && version === listVersion) loading.value = false }
 }
 async function select(id: number) {
@@ -50,7 +51,7 @@ async function select(id: number) {
     const res = await getDiagnosisRecord(id)
     if (alive && version === detailVersion) detail.value = res.data
   } catch (err: any) {
-    if (alive && version === detailVersion) ElMessage.error('病害详情加载失败：' + (err.response?.data?.detail || err.message))
+    if (alive && version === detailVersion) ElMessage.error(errorText(err, '病害详情加载失败，请稍后重试'))
   } finally { if (alive && version === detailVersion) detailLoading.value = false }
 }
 async function transfer() {
@@ -66,7 +67,7 @@ async function transfer() {
     if (context === detailVersion) await select(id)
     await load()
   } catch (err: any) {
-    if (alive) ElMessage.error('提交复核申请失败：' + (err.response?.data?.detail || err.message))
+    if (alive) ElMessage.error(errorText(err, '提交复核申请失败，请稍后重试'))
   } finally { transferring.value = false }
 }
 async function removeRecord(record: ExpertTicketItem) {
@@ -90,7 +91,7 @@ async function removeRecord(record: ExpertTicketItem) {
     await load()
   } catch (err: any) {
     if (alive && err !== 'cancel' && err !== 'close') {
-      ElMessage.error('删除病害记录失败：' + (err.response?.data?.detail || err.message))
+      ElMessage.error(errorText(err, '删除病害记录失败，请稍后重试'))
     }
   } finally { deletingId.value = null }
 }

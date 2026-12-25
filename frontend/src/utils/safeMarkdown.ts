@@ -18,6 +18,15 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
     : renderer.renderToken(tokens, index, options)
 }
 
-export function renderSafeMarkdown(content: string): string {
-  return content ? markdown.render(content) : ''
+function readable(value: unknown): string {
+  if (typeof value !== 'object' || value === null) return String(value)
+  const { reasons } = value as { reasons?: unknown }
+  if (Array.isArray(reasons) && reasons.length) return reasons.map(String).join('；')
+  return '这条依据以旧格式保存，无法直接显示。'
+}
+
+export function renderSafeMarkdown(content: unknown): string {
+  if (content == null || content === '') return ''
+  // 旧会话里存过结构化依据；markdown-it 遇到非字符串会抛错并让整页停止更新。
+  return markdown.render(typeof content === 'string' ? content : readable(content))
 }

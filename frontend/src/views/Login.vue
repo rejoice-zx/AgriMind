@@ -289,7 +289,7 @@ onMounted(() => {
       </el-tabs>
 
       <div class="login-footer">
-        <p class="footer-text">AgriMind · 课程展示项目</p>
+        <p class="footer-text">AgriMind · 田块档案与农事记录</p>
       </div>
     </div>
   </div>

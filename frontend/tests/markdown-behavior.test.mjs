@@ -53,6 +53,11 @@ test('uploaded photos remain separate from Markdown and safe links retain protec
   assert.equal(render(''), '')
 })
 
+test('structured or missing content from old conversations never throws', () => {
+  assert.match(render({ status: 'blocked', reasons: ['记录#1安全间隔期未知', '未绑定批次'] }), /安全间隔期未知；未绑定批次/)
+  for (const value of [null, undefined, 3, ['a'], {}, true]) assert.equal(typeof render(value), 'string')
+})
+
 async function renderView(file, prepare) {
   const { descriptor } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
   const noOp = () => {}
@@ -63,7 +68,7 @@ async function renderView(file, prepare) {
     '@/utils/scopedDraft': { draftOwnerKey: () => 'synthetic-markdown-owner', saveScopedDraft: () => true, readScopedDraft: () => null },
     '@/stores/auth': { useAuthStore: () => ({ user: { id: 1, role: 'expert' } }) },
     pinia: { storeToRefs: vue.toRefs },
-    '@/stores/farmSelection': { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null }) },
+    '@/stores/farmSelection': { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null, canManage: true, pickField: fields => fields[0], rememberField() {} }) },
     '@/components/AuthenticatedImage.vue': {}, '@/components/FieldWeatherPanel.vue': {}, '@/components/AgriHistoryPanel.vue': {},
     '@/components/ConsultationReviewEditor.vue': {}
   }
@@ -95,6 +100,32 @@ test('actual decision card renders conclusion, risk, recommendation, evidence an
   assert.match(html, /<li>检查叶片<\/li>/)
   assert.match(html, /<table>/)
   assert.match(html, /<blockquote>\s*<p>专家答复<\/p>/)
+})
+
+const answer = values => ({ ...decision, risks: [], recommendations: [], evidences: [], ...values })
+const page = values => renderView('../src/views/AgriChat.vue', state => { state.messages.value = [{ id: 'turn', role: 'agent', decision: answer(values) }] })
+
+test('a plain answer has no alarm heading and names its source', async () => {
+  const records = await page({ conclusion: '登记了 1 次打药', answer_source: 'records', answer_level: 'info' })
+  assert.match(records, /按你的记录和天气回答/)
+  assert.doesNotMatch(records, /暂缓实施|先停一下|还要再确认|依据等级|最好请农技专家/)
+  assert.match(records, /转交农技专家/)
+  const model = await page({ conclusion: '先看新叶颜色', answer_source: 'model', answer_level: 'info' })
+  assert.match(model, /模型生成，未经核验/); assert.match(model, /最好请农技专家/)
+})
+
+test('stop, unanswered and older answers are told apart without internal markers', async () => {
+  const stop = await page({ conclusion: '【法规硬阻断】克百威严禁使用', answer_source: 'records', answer_level: 'stop' })
+  assert.match(stop, /先停一下/); assert.doesNotMatch(stop, /法规硬阻断/)
+  assert.match(await page({ conclusion: '【智能分析不可用】没有回答', answer_source: 'rules', answer_level: 'caution' }), /暂时没能回答/)
+  assert.match(await page({ conclusion: '旧结论', risks: ['旧风险'] }), /较早的回答，作业前请重新核对[\s\S]*旧风险/)
+})
+
+test('system result comes before the model supplement, and steps are listed in Chinese', async () => {
+  const html = await page({ conclusion: '今天不适合打药', explanation: '雨水会冲掉药液', answer_source: 'mixed', answer_level: 'stop',
+    reminders: ['一', '二', '三'], risks: ['其余说明'], tool_traces: [{ tool_name: 'get_weather', status: 'success', arguments: { field_id: 1 }, result_summary: '7 天预报' }] })
+  assert.ok(html.indexOf('今天不适合打药') < html.indexOf('模型补充<small') && html.indexOf('模型补充<small') < html.indexOf('雨水会冲掉药液'))
+  assert.doesNotMatch(html, /get_weather|field_id/)
 })
 
 test('expert consultation detail uses the same formatting for persisted analysis and answer', async () => {

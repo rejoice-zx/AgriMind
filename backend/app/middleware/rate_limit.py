@@ -1,4 +1,5 @@
 """Rate Limiting Middleware - Token Bucket per client IP"""
+import math
 import time
 from collections import defaultdict
 from threading import Lock
@@ -101,6 +102,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 # preserved (no proxy / X-Forwarded-For interpretation change).
 # ---------------------------------------------------------------------------
 LOGIN_MAX_FAILURES = 5
+# 同一网络下可能有多人或多个账号；单个账号仍是 5 次，整个 IP 放宽到 20 次。
+LOGIN_IP_MAX_FAILURES = 20
 LOGIN_FAILURE_WINDOW_SECONDS = 300
 GUEST_MAX_ISSUES = 10
 GUEST_ISSUE_WINDOW_SECONDS = 60
@@ -114,8 +117,10 @@ class FailureWindowLimiter:
     """
 
     def __init__(self, max_failures: int = LOGIN_MAX_FAILURES,
-                 window_seconds: int = LOGIN_FAILURE_WINDOW_SECONDS):
+                 window_seconds: int = LOGIN_FAILURE_WINDOW_SECONDS,
+                 ip_max_failures: int | None = None):
         self.max_failures = max(1, int(max_failures))
+        self.ip_max_failures = max(1, int(ip_max_failures)) if ip_max_failures else self.max_failures
         self.window = max(1, int(window_seconds))
         self._events: dict[str, list[float]] = defaultdict(list)
         self._lock = Lock()
@@ -126,11 +131,24 @@ class FailureWindowLimiter:
         with self._lock:
             now = time.monotonic()
             if any(len(self._recent(key, now)) + self._pending.get(key, 0)
-                   >= self.max_failures for key in keys):
+                   >= self._limit(key) for key in keys):
                 return False
             for key in keys:
                 self._pending[key] += 1
             return True
+
+    def _limit(self, key) -> int:
+        return self.ip_max_failures if isinstance(key, tuple) and key[0] == "ip" else self.max_failures
+
+    def retry_after(self, keys) -> int:
+        """还要等多少秒，这些 key 才都重新可用。"""
+        with self._lock:
+            now, wait = time.monotonic(), 0.0
+            for key in keys:
+                events = self._recent(key, now)
+                if len(events) >= self._limit(key):
+                    wait = max(wait, events[-self._limit(key)] + self.window - now)
+            return max(1, math.ceil(wait))
 
     def finish_attempt(self, keys, succeeded: bool, account_key) -> None:
         with self._lock:
@@ -159,7 +177,7 @@ class FailureWindowLimiter:
 
     def is_blocked(self, key: str) -> bool:
         with self._lock:
-            return len(self._recent(key, time.monotonic())) >= self.max_failures
+            return len(self._recent(key, time.monotonic())) >= self._limit(key)
 
     def record_failure(self, key: str) -> None:
         with self._lock:

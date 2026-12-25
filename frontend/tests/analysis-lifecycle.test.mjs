@@ -20,7 +20,7 @@ function harness(view, api, history = {}, memory = new Map()) {
     window: { removeEventListener() {}, clearTimeout() {} }, require: name => {
     if (name === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount(fn) { hooks.push(fn) } }
     if (name === 'pinia') return { storeToRefs: vue.toRefs }
-    if (name === '@/stores/farmSelection') return { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null }) }
+    if (name === '@/stores/farmSelection') return { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null, canManage: true, pickField: fields => fields[0], rememberField() {} }) }
     if (name === '@/stores/auth') return { useAuthStore: () => auth }
     if (name === 'element-plus') return { ElMessage: Object.fromEntries(['error','warning','success','info'].map(level => [level, text => messages.push(text)])), ElMessageBox: {} }
     if (name === '@/api/agriculture') return api

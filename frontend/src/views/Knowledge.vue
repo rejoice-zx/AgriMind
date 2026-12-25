@@ -120,8 +120,8 @@ async function handleDeleteAllInCategory() {
   if (activeCategory.value === '全部' || mutating.value) return
   const category = activeCategory.value
   try {
-    // 高风险批量删除：显示数量，并要求输入分类名称确认
-    await ElMessageBox.prompt(`将删除分类「${category}」下的全部 ${total.value} 条知识（含当前筛选外的条目），删除后不可恢复。请输入分类名称确认。`, '删除整个分类',
+    // 高风险批量删除：列表总数受筛选影响，不能当作删除数量；要求输入分类名称确认
+    await ElMessageBox.prompt(`将删除分类「${category}」下的全部知识，包括当前筛选条件以外的条目，删除后不可恢复。请输入分类名称确认。`, '删除整个分类',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消',
         inputValidator: value => value === category || '请输入完整的分类名称' })
   } catch (e) { if (isDismissed(e)) return; throw e }
@@ -291,7 +291,7 @@ async function loadRAGConfig() {
 async function saveRAG() {
   ragSaving.value = true
   try { await updateSettings({ rag: { ...ragForm } } as any); ElMessage.success('分块配置已保存；已有索引需重建后采用新分块') }
-  catch (e: any) { ElMessage.error(e.response?.data?.detail || '保存失败') }
+  catch (e: any) { ElMessage.error(errorText(e, '保存失败')) }
   finally { ragSaving.value = false }
 }
 async function doRebuild() {

@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Odometer } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { getFieldEnvironment, createEnvironmentObservation, getEnvironmentHistory } from '@/api/agriculture'
+import { errorText } from '@/utils/errorText'
 import { newRequestId } from '@/utils/requestId'
 import { draftOwnerKey, saveScopedDraft, readScopedDraft } from '@/utils/scopedDraft'
 import type { FieldItem, FieldEnvironment, EnvironmentObservationCreate, EnvironmentHistoryItem } from '@/types/agriculture'
@@ -106,7 +107,7 @@ async function submit() {
     emit('saved')
     void loadHistory(true)
   } catch (err: any) {
-    if (alive && id === props.field.id && actor === owner.value) ElMessage.error(err.response?.data?.detail || '观测提交未确认；保留原编号，可重试核对')
+    if (alive && id === props.field.id && actor === owner.value) ElMessage.error(errorText(err, '观测提交未确认；保留原编号，可重试核对'))
   } finally { if (alive) saving.value = false }
 }
 watch(() => [props.field.id, owner.value], () => {

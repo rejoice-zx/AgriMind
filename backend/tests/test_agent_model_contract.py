@@ -163,4 +163,5 @@ async def test_suitable_weather_cannot_replace_label_review(test_session, farm_e
         current_user=farm_env["farmer"])
     assert decision.can_proceed is False
     assert decision.need_expert is True
-    assert '不构成作业许可' in decision.conclusion
+    assert '适宜作业' not in decision.conclusion + (decision.explanation or '')
+    assert any('不构成作业许可' in item for item in decision.reminders)

@@ -8,7 +8,7 @@ import FieldWeatherPanel from '@/components/FieldWeatherPanel.vue'
 import FieldEnvironmentPanel from '@/components/FieldEnvironmentPanel.vue'
 import FieldCropHistory from '@/components/FieldCropHistory.vue'
 import PageHeader from '@/components/PageHeader.vue'
-import { recordKind, RECORD_TYPE_OPTIONS, GROWTH_STAGE_OPTIONS, PHI_MAX_DAYS } from '@/constants/agri'
+import { recordKind, needsInput, withoutHiddenInputs, RECORD_TYPE_OPTIONS, GROWTH_STAGE_OPTIONS, PHI_MAX_DAYS } from '@/constants/agri'
 import { errorText, isDismissed } from '@/utils/errorText'
 import { useAuthStore } from '@/stores/auth'
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue'
@@ -135,7 +135,7 @@ async function toggleArchive(field?: FieldItem) {
     await fetchFarms()
     ElMessage.success(archived ? '已归档，追溯历史保留' : '档案已恢复')
   } catch (error: any) {
-    if (error !== 'cancel' && error !== 'close') ElMessage.error(error.response?.data?.detail || '状态更新失败')
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(errorText(error, '状态更新失败'))
   } finally { mutationBusy.value = false }
 }
 
@@ -173,7 +173,7 @@ async function saveLocation() {
     await updateFarmLocation(id, locationForm.value as unknown as Record<string, unknown>)
     locationDialog.value = false; weatherVersion.value++
     await fetchFarms(); ElMessage.success('天气位置已保存，田块将继承农场位置')
-  } catch (error: any) { ElMessage.error(error.response?.data?.detail || '位置保存失败') }
+  } catch (error: any) { ElMessage.error(errorText(error, '位置保存失败')) }
   finally { mutationBusy.value = false }
 }
 async function revokeRecord(record: FarmingRecord) {
@@ -189,7 +189,7 @@ async function revokeRecord(record: FarmingRecord) {
       await fetchFieldRecords(fieldId)
     }
     ElMessage.success('已撤销，原记录及原因保留在已撤销档案中')
-  } catch (error: any) { if (error !== 'cancel' && error !== 'close') ElMessage.error(error.response?.data?.detail || '撤销失败') }
+  } catch (error: any) { if (error !== 'cancel' && error !== 'close') ElMessage.error(errorText(error, '撤销失败')) }
   finally { mutationBusy.value = false }
 }
 const isMobile = ref(false)
@@ -276,7 +276,7 @@ async function submitCreateFarm() {
     currentFarmId.value = res.data.id
     await fetchFarms()
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '创建农场失败')
+    ElMessage.error(errorText(err, '创建农场失败'))
   } finally { mutationBusy.value = false }
 }
 
@@ -326,7 +326,7 @@ async function submitCreateField() {
     weatherVersion.value++
     await fetchFields()
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.detail || '创建田块失败')
+    ElMessage.error(errorText(err, '创建田块失败'))
   } finally { mutationBusy.value = false }
 }
 
@@ -424,7 +424,8 @@ async function submitNewRecord() {
   if (recordHistoryOnly.value) return
   if (archivedField(currentFieldForRecord.value)) { ElMessage.warning('归档仅可查看历史'); return }
   if (mutationBusy.value) return
-  if (!newRecordForm.value.operation_content) {
+  if (!newRecordForm.value.operation_date) { ElMessage.warning('请选择作业日期'); return }
+  if (!newRecordForm.value.operation_content?.trim()) {
     ElMessage.warning('请填写农事操作内容')
     return
   }
@@ -435,7 +436,7 @@ async function submitNewRecord() {
   const submittedOwnerKey = draftOwnerKey(auth.user)
   const submittedDraft = { ...newRecordForm.value }
   try {
-    const response = await createFarmingRecord(submittedDraft)
+    const response = await createFarmingRecord(withoutHiddenInputs(submittedDraft))
     if (auth.user?.id === submittedOwner && currentFieldForRecord.value?.id === submittedField &&
         JSON.stringify(newRecordForm.value) === JSON.stringify(submittedDraft)) {
       if (submittedOwnerKey) clearFarmingDraft(submittedOwnerKey, submittedField)
@@ -477,7 +478,6 @@ const recordTypeOptions = RECORD_TYPE_OPTIONS
 const growthStageOptions = GROWTH_STAGE_OPTIONS
 const phiMax = PHI_MAX_DAYS
 const isSprayType = (type?: string) => recordKind(type).key === 'spraying'
-const needsInput = (type?: string) => ['spraying', 'fertilization'].includes(recordKind(type).key)
 // 已执行的农事不能登记在未来
 const disableFutureDate = (date: Date) => date.getTime() > new Date(`${businessDate()}T23:59:59`).getTime()
 // 当前账号能否修改本农场（所有者或管理员）；专家只读
@@ -562,14 +562,14 @@ onMounted(() => {
           <span>地块与日光温室大棚 ({{ fields.length }})</span>
           <el-tag size="small" type="success" effect="light">田块档案与农事追溯</el-tag>
         </div>
-        <el-button type="success" :icon="Plus" :disabled="!!currentFarm?.archived_at || mutationBusy" @click="openCreateField">
+        <el-button v-if="canManage" type="success" :icon="Plus" :disabled="!!currentFarm?.archived_at || mutationBusy" @click="openCreateField">
           新增地块/大棚
         </el-button>
       </div>
 
       <el-empty
         v-if="fields.length === 0 && !loading"
-        description="该农场暂无地块，点击上方按钮新增地块"
+        :description="canManage ? '该农场暂无地块，点击上方按钮新增地块' : '该农场还没有地块'"
       />
 
       <div class="fields-grid" v-else>
@@ -632,11 +632,11 @@ onMounted(() => {
                 <span>定植: {{ field.activeCrop.planting_date }}</span>
                 <span>预计采收: {{ field.activeCrop.expected_harvest_date || '未定' }}</span>
               </div>
-              <el-button link type="primary" :disabled="archivedField(field)" @click="openEditCrop(field)">更新阶段 / 结束批次</el-button>
+              <el-button v-if="canManage" link type="primary" :disabled="archivedField(field)" @click="openEditCrop(field)">更新阶段 / 结束批次</el-button>
             </div>
             <div v-else class="no-crop-info">
               <span>{{ field.cropOptions?.length ? '请先明确选择在种批次' : '当前处于休耕/空茬状态' }}</span>
-              <el-button type="primary" link size="small" :disabled="archivedField(field)" @click="openCreateCrop(field)">
+              <el-button v-if="canManage" type="primary" link size="small" :disabled="archivedField(field)" @click="openCreateCrop(field)">
                 建立种植档案
               </el-button>
             </div>
@@ -653,7 +653,7 @@ onMounted(() => {
               农事履历与追溯
             </el-button>
             <el-button
-              v-if="!field.activeCrop"
+              v-if="canManage && !field.activeCrop"
               size="default"
               type="primary"
               class="action-btn"
@@ -663,7 +663,7 @@ onMounted(() => {
               登记种植
             </el-button>
             <el-button
-              v-else
+              v-else-if="canManage"
               size="default"
               type="success"
               plain
@@ -807,7 +807,7 @@ onMounted(() => {
       <div class="drawer-content" v-loading="recordLoading">
         <!-- 快捷录入新记录卡片 -->
         <el-alert v-if="recordHistoryOnly" :title="`只读查看明确绑定批次 #${recordBatchFilter} 的履历；未绑定批次的记录请到田块全部履历查看。`" type="info" :closable="false" />
-        <el-card v-if="!recordHistoryOnly" shadow="never" class="record-input-card">
+        <el-card v-if="!recordHistoryOnly && canManage" shadow="never" class="record-input-card">
           <template #header>
             <div class="card-header-inner">
               <span class="card-header-title"><el-icon><EditPen /></el-icon> 快速登记农事作业</span>
@@ -826,12 +826,13 @@ onMounted(() => {
                 </el-form-item>
               </el-col>
               <el-col :span="12">
-                <el-form-item label="作业日期">
+                <el-form-item label="作业日期" required>
                   <el-date-picker
                     v-model="newRecordForm.operation_date"
                     type="date"
                     value-format="YYYY-MM-DD"
                     :disabled-date="disableFutureDate"
+                    :clearable="false"
                     style="width: 100%"
                   />
                 </el-form-item>
@@ -845,12 +846,12 @@ onMounted(() => {
             <el-row :gutter="12" v-if="needsInput(newRecordForm.record_type)">
               <el-col :xs="24" :sm="12">
                 <el-form-item :label="isSprayType(newRecordForm.record_type) ? '农药名称（标签全名）' : '肥料名称'">
-                  <el-input v-model="newRecordForm.chemical_name" :placeholder="isSprayType(newRecordForm.record_type) ? '如：68%精甲霜·锰锌水分散粒剂' : '如：复合肥 15-15-15'" />
+                  <el-input v-model="newRecordForm.chemical_name" maxlength="100" :placeholder="isSprayType(newRecordForm.record_type) ? '如：68%精甲霜·锰锌水分散粒剂' : '如：复合肥 15-15-15'" />
                 </el-form-item>
               </el-col>
               <el-col :xs="24" :sm="12">
                 <el-form-item label="用量">
-                  <el-input v-model="newRecordForm.dosage" placeholder="如：100 g/亩" />
+                  <el-input v-model="newRecordForm.dosage" maxlength="50" placeholder="如：100 g/亩" />
                 </el-form-item>
               </el-col>
             </el-row>

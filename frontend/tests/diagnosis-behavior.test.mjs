@@ -37,7 +37,7 @@ function harness(overrides = {}, role = 'customer') {
   const context = createContext({ module, exports: module.exports, require: name => {
     if (name === 'vue') return { ...vue, onMounted: () => {}, onBeforeUnmount: () => {} }
     if (name === 'pinia') return { storeToRefs: vue.toRefs }
-    if (name === '@/stores/farmSelection') return { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null }) }
+    if (name === '@/stores/farmSelection') return { useFarmSelectionStore: () => vue.reactive({ farms: [], selectedFarmId: null, canManage: true, pickField: fields => fields[0], rememberField() {} }) }
     if (name === 'element-plus') return { ElMessage, ElMessageBox: { confirm: async () => true } }
     const shared = sharedModule(name); if (shared) return shared
     if (name === '@element-plus/icons-vue') return {}
@@ -155,7 +155,7 @@ test('a failed diagnosis restores loading state and reports failure without a fa
   await state.startVisualDiagnosis()
   assert.equal(state.diagLoading.value, false)
   assert.equal(state.diagResult.value, null)
-  assert.ok(messages.some(message => message.level === 'error' && message.text.includes('test rejection')))
+  assert.ok(messages.some(message => message.level === 'error' && message.text.includes('诊断请求失败') && !message.text.includes('test rejection')))
 })
 
 test('a busy visual diagnosis cannot dispatch a duplicate request', async () => {

@@ -3,7 +3,7 @@
 AgriMind 农业 Agent 数据契约与 Schema 定义
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -110,6 +110,10 @@ class AgentDecisionResponse(BaseModel):
     need_expert: bool = Field(False, description="是否需要转交农技专家复核")
     expert_reason: Optional[str] = Field(None, description="触发专家介入的原因（低置信度/高风险/疑似疑难病害等）")
     evidence_level: str = Field("none", description="依据等级：knowledge（有知识库候选）/ records_only（仅田块、天气或履历）/ none")
+    answer_source: Optional[Literal["model", "rules", "records", "mixed"]] = Field(None, description="回答来源：records（系统按记录和天气算出）/ model（模型生成）/ mixed（系统结论加模型说明）/ rules（没能回答）；旧会话为空")
+    answer_level: Optional[Literal["stop", "caution", "info"]] = Field(None, description="stop（先别做）/ caution（还缺信息）/ info（一般说明）；旧会话为空")
+    explanation: Optional[str] = Field(None, description="系统结论之外，模型补充的一般说明")
+    reminders: List[str] = Field(default_factory=list, max_length=3, description="最多三条需要直接看到的提醒，其余在 risks")
     total_duration_ms: float = Field(0.0, description="Agent决策链路端到端物理耗时(毫秒)")
     conversation_id: Optional[str] = None
     turn_id: Optional[str] = None

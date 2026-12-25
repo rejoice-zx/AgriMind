@@ -195,6 +195,13 @@ export interface AgentDecisionResponse {
   /** 模型自评分并按证据设上限，不是准确率；界面展示 evidence_level */
   confidence: number
   evidence_level?: 'knowledge' | 'records_only' | 'none'
+  /** records：系统按记录和天气回答；model：模型生成；mixed：系统结论加模型补充；rules：没能回答；旧会话没有此字段 */
+  answer_source?: 'records' | 'model' | 'mixed' | 'rules' | null
+  /** stop：先别做；caution：需要再确认；info：一般说明 */
+  answer_level?: 'stop' | 'caution' | 'info' | null
+  /** 系统已有结论时，模型的补充说明 */
+  explanation?: string | null
+  reminders?: string[]
   can_proceed: boolean
   risks: string[]
   recommendations: string[]

@@ -7,17 +7,16 @@ import FieldWeatherPanel from '@/components/FieldWeatherPanel.vue'
 import AgriHistoryPanel from '@/components/AgriHistoryPanel.vue'
 import { getAgriConversation, transferAgriTurn, getAgriConsultation, getAgentRequest, cancelAgentRequest } from '@/api/agriHistory'
 import type { AgriConsultation } from '@/types/agriHistory'
+import { errorText } from '@/utils/errorText'
 import { newRequestId } from '@/utils/requestId'
 import { useAuthStore } from '@/stores/auth'
 import { draftOwnerKey, saveScopedDraft, readScopedDraft } from '@/utils/scopedDraft'
 import { renderSafeMarkdown } from '@/utils/safeMarkdown'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import SourceBadge from '@/components/common/SourceBadge.vue'
-import { isSprayRecord, type SourceKind } from '@/constants/agri'
+import { isSprayRecord, toolLabel, type SourceKind } from '@/constants/agri'
 import {
   Position,
-  Warning,
-  CircleCheck,
   Timer,
   InfoFilled,
   Picture,
@@ -29,8 +28,6 @@ import {
   MapLocation,
   Cpu,
   User,
-  Reading,
-  Tools,
   FirstAidKit,
   ChatDotRound,
   MagicStick
@@ -250,20 +247,24 @@ async function openConversation(id: string, page = 1) {
       return [{ id: `user_${turn.id}`, role: 'user' as const, time, content: turn.query, imageUrl: turn.image_url || undefined },
         { id: turn.id, role: 'agent' as const, time, decision: turn.decision || undefined,
           consultation: turn.consultation || undefined,
-          content: turn.status === 'pending' ? '该提问正在处理中，请稍后刷新历史核对结果。' : turn.error || undefined }]
+          content: turn.status === 'pending' ? '这个问题还在处理，请稍后点“刷新”查看。' : turn.error || undefined }]
     })
-    scrollToBottom()
+    scrollToLatestQuestion()
   } catch (error: any) {
-    if (revision === chatRevision) ElMessage.error(error.response?.data?.detail || '读取对话失败')
+    if (revision === chatRevision) ElMessage.error(errorText(error, '读取对话失败'))
   } finally { if (revision === chatRevision) historyLoading.value = false }
 }
 async function consult(msg: ChatMessage) {
   if (!msg.decision?.turn_id || msg.busy) return
+  try {
+    await ElMessageBox.confirm('专家会看到这次的问题和回答、所附照片，以及这块田的档案和近期农事记录。答复会显示在这条回答下面。', '转交农技专家',
+      { confirmButtonText: '确认转交', cancelButtonText: '先不转' })
+  } catch { return }
   msg.busy = true
   try {
     msg.consultation = (await transferAgriTurn(msg.decision.turn_id)).data
     msg.decision.consultation_id = msg.consultation.id
-  } catch (error: any) { ElMessage.error(error.response?.data?.detail || '转交专家失败') }
+  } catch (error: any) { ElMessage.error(errorText(error, '转交专家失败')) }
   finally { msg.busy = false }
 }
 async function refreshConsultation(msg: ChatMessage) {
@@ -271,22 +272,25 @@ async function refreshConsultation(msg: ChatMessage) {
   if (!id || msg.busy) return
   msg.busy = true
   try { msg.consultation = (await getAgriConsultation(id)).data }
-  catch (error: any) { ElMessage.error(error.response?.data?.detail || '读取专家反馈失败') }
+  catch (error: any) { ElMessage.error(errorText(error, '读取专家反馈失败')) }
   finally { msg.busy = false }
 }
+const localTime = (value?: string | null) => value ? new Date(value).toLocaleString() : '时间未记录'
 const consultationStatus = (status?: string) => status
   ? ({ pending: '待专家接单', in_review: '专家处理中', resolved: '专家已答复' } as Record<string, string>)[status] || status
   : '已转交，状态待刷新'
 
 // 快捷推荐问题列表
 const quickPrompts = computed(() => {
-  const crop = activeCrop.value?.crop || '当前作物'
+  const crop = activeCrop.value?.crop || ''
   const stage = activeCrop.value?.growth_stage
   return [
-    `请核对${crop}近期作业的天气风险`,
-    `${crop}${stage ? `在${stage}` : ''}的水肥管理需要补充哪些资料？`,
-    `${crop}出现异常叶片，需要拍摄和记录哪些症状？`,
-    `请检查${crop}近期农事记录中的注意事项`
+    '今天适合打药吗？',
+    crop ? `最近给${crop}用过什么药？` : '最近用过什么药？',
+    `${crop}什么时候可以采收？`,
+    '未来几天天气怎么样？',
+    `${crop}叶片发黄怎么办？`,
+    `${crop}${stage && stage !== '待核实' ? `${stage}` : ''}怎么浇水施肥？`
   ]
 })
 
@@ -300,16 +304,6 @@ async function initData() {
   } catch (err: any) {
     console.warn('获取农场信息失败:', err)
   }
-
-  // 默认欢迎与引导消息
-  messages.value.push({
-    id: 'welcome',
-    role: 'agent',
-    time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    content: `您好，我是 AgriMind 农业资料分析助手，负责整理田块信息、提示风险并转交专家，不出具农艺处方。
-请选择您的真实田块。我会依据已录入档案、可用天气与知识库分析；缺少数据时会明确说明。
-目前知识库中还没有已核验的资料来源，回答会标注依据等级；施药、施肥、采收与诊断问题会转交农技专家复核。`
-  })
 }
 
 async function loadFields(farmId: number | null) {
@@ -322,15 +316,17 @@ async function loadFields(farmId: number | null) {
     const res = await getFieldsByFarm(farmId)
     if (revision !== farmRevision) return
     fields.value = res.data.items || []
-    if (fields.value.length) {
-      selectedFieldId.value = fields.value[0].id
-      await loadFieldDetail(selectedFieldId.value)
+    const field = farmSelection.pickField(fields.value)
+    if (field) {
+      selectedFieldId.value = field.id
+      await loadFieldDetail(field.id)
     }
-  } catch { ElMessage.error('加载田块失败') }
+  } catch (error) { ElMessage.error(errorText(error, '加载田块失败')) }
 }
 async function handleFieldSelect(fieldId: number) {
   newConversation()
   selectedFieldId.value = fieldId
+  farmSelection.rememberField(fieldId)
   await loadFieldDetail(fieldId)
 }
 async function loadFieldDetail(fieldId: number) {
@@ -350,7 +346,7 @@ async function uploadChatImage(options: any) {
     inputImageUrl.value = response.data.url
     options.onSuccess?.(response.data)
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.detail || '图片上传失败')
+    ElMessage.error(errorText(error, '图片上传失败'))
     options.onError?.(error)
   }
 }
@@ -421,7 +417,7 @@ async function handleSendMessage() {
     const targetMsg = messages.value.find(m => m.id === agentMsgId)
     if (targetMsg) {
       targetMsg.loading = false
-      targetMsg.content = `决策分析遇到异常: ${err.response?.data?.detail || err.message || '系统服务繁忙'}`
+      targetMsg.content = `这次提问没有得到回答：${errorText(err, '系统繁忙，请稍后重试')}`
     }
     ElMessage.error('未收到结果，分析可能仍在继续；请查询原结果，重试会复用请求编号')
     if (!inputQuery.value) inputQuery.value = query
@@ -452,7 +448,7 @@ async function queryOriginalAnalysis(cancel = false) {
       historyPanel.value?.reload()
     }
   } catch (error: any) {
-    if (revision === chatRevision && owner === draftOwnerKey(draftAuth.user)) ElMessage.error(error.response?.data?.detail || '查询原回执失败，请保留原编号稍后查询')
+    if (revision === chatRevision && owner === draftOwnerKey(draftAuth.user)) ElMessage.error(errorText(error, '查询原回执失败，请保留原编号稍后查询'))
   } finally { checkingRequest.value = false }
 }
 
@@ -464,7 +460,15 @@ function scrollToBottom() {
   })
 }
 
-// 依据等级：模型自评分不是准确率，界面只展示实际取得的依据类型（BUG-011）
+// 回答出来后停在最新提问处，从问题和结论开始看，而不是直接落到回答末尾
+function scrollToLatestQuestion() {
+  nextTick(() => {
+    const body = chatBodyRef.value
+    const latest = body ? [...body.querySelectorAll<HTMLElement>('.message-row.user')].pop() : undefined
+    if (body && latest) body.scrollTop += latest.getBoundingClientRect().top - body.getBoundingClientRect().top - 12
+  })
+}
+
 // 每条依据标出性质：档案/天气/观测是记录，知识库是待核验候选，视觉初诊是模型生成
 function evidenceKind(evidence: Record<string, any>): SourceKind {
   const source = String(evidence?.source || '')
@@ -476,10 +480,28 @@ function evidenceKind(evidence: Record<string, any>): SourceKind {
   return 'record'
 }
 
-function evidenceLevelLabel(level?: string) {
-  if (level === 'knowledge') return '有知识库候选资料（待核验）'
-  if (level === 'records_only') return '仅有田块/天气/履历记录'
-  return '无资料依据，需专家判断'
+// 只有真的要停、要补信息或没答上来时才加标题；一般说明不加，避免每条回答都像在报警
+function verdict(decision: AgentDecisionResponse): { tone: 'stop' | 'caution'; title: string } | null {
+  if (decision.answer_source === 'rules' || decision.conclusion.startsWith('【智能分析不可用】')) return { tone: 'caution', title: '暂时没能回答' }
+  if (decision.answer_level === 'stop') return { tone: 'stop', title: '先停一下' }
+  if (decision.answer_level === 'caution') return { tone: 'caution', title: '还要再确认' }
+  // 旧会话没有 answer_level，只提醒重新核对
+  return decision.answer_level || decision.can_proceed ? null : { tone: 'caution', title: '较早的回答，作业前请重新核对' }
+}
+// 标题已经说明了情况，不再重复显示内部标记
+const conclusionText = (decision: AgentDecisionResponse) => String(decision.conclusion || '').replace(/^【(?:智能分析不可用|法规硬阻断)】/, '')
+const reminders = (decision: AgentDecisionResponse) => (decision.answer_level ? decision.reminders : decision.risks)?.slice(0, 3) || []
+const otherRisks = (decision: AgentDecisionResponse) => (decision.risks || []).filter(risk => !reminders(decision).includes(risk))
+const traceSummary = (summary: unknown) => typeof summary === 'string' ? summary : ''
+// 系统按记录就能回答的问题不必提示找专家，按钮仍在
+const suggestsExpert = (decision: AgentDecisionResponse) => decision.need_expert && decision.answer_source !== 'records'
+
+// 署名说清回答是谁给的；旧会话没有来源字段，不替它断言
+function senderName(message: ChatMessage) {
+  if (message.role === 'user') return '我'
+  const source = message.decision?.answer_source
+  const from = source ? { records: '按你的记录和天气回答', model: '模型生成，未经核验', mixed: '系统结论 + 模型补充', rules: '' }[source] : ''
+  return from ? `AgriMind · ${from}` : 'AgriMind'
 }
 
 // ==================== 响应式侧栏与自适应布局 ====================
@@ -547,7 +569,7 @@ onBeforeUnmount(() => {
       }"
     >
       <div class="sidebar-header">
-        <span class="sidebar-title"><el-icon><MapLocation /></el-icon>田块时空上下文</span>
+        <span class="sidebar-title"><el-icon><MapLocation /></el-icon>当前田块</span>
         <div class="header-tags">
           <el-tag size="small" type="info" effect="plain">随提问附带</el-tag>
           <el-button
@@ -600,7 +622,7 @@ onBeforeUnmount(() => {
       <div class="field-card-preview" v-if="selectedFieldId">
         <div class="preview-row">
           <span class="pk">当前作物:</span>
-          <span class="pv highlight">{{ activeCrop ? `${activeCrop.crop} - ${activeCrop.variety || '品种未录入'}` : '未录入活跃作物' }}</span>
+          <span class="pv highlight">{{ activeCrop ? `${activeCrop.crop} - ${activeCrop.variety || '品种未录入'}` : '没有在种的作物' }}</span>
         </div>
         <div class="preview-row">
           <span class="pk">生长阶段:</span>
@@ -642,10 +664,9 @@ onBeforeUnmount(() => {
           <div class="agent-avatar"><el-icon><Cpu /></el-icon></div>
           <div class="agent-info-text">
             <div class="agent-name-row">
-              <span class="agent-name">AgriMind 农业资料分析助手</span>
-              <el-tag type="info" size="small" effect="light" class="react-tag">固定流程 · 按需调用工具</el-tag>
+              <span class="agent-name">AgriMind 农事问答</span>
             </div>
-            <div class="agent-desc">整理田块档案、天气参考与农事履历 · 检索知识库候选 · 禁用药与天气风险提示 · 工具调用记录可查</div>
+            <div class="agent-desc">打药、采收和用药记录按你的登记和天气回答；种植建议由模型生成，仅供参考</div>
           </div>
         </div>
 
@@ -665,14 +686,14 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="conversationId" class="archive-toolbar">
-        <el-tag size="small" type="info" effect="plain" class="archive-tag">已归档</el-tag>
-        <span class="archive-page-info">第 {{ turnPage }} 页<small>（最新在第 1 页）</small></span>
-        <el-tooltip content="历史分析仅反映当时资料，实施前需重新核对天气、投入品标签和现场情况" placement="bottom">
+        <el-tag size="small" type="info" effect="plain" class="archive-tag">对话已保存</el-tag>
+        <span v-if="turnTotal > 50" class="archive-page-info">第 {{ turnPage }} 页<small>（最新在第 1 页）</small></span>
+        <el-tooltip content="回答只反映提问当时的记录和天气，隔天再用请重新问一次" placement="bottom">
           <el-icon class="archive-info-icon"><InfoFilled /></el-icon>
         </el-tooltip>
         <div class="archive-toolbar-right">
           <el-button size="small" text :icon="RefreshRight" :disabled="sending || historyLoading" @click="openConversation(conversationId, turnPage)">刷新</el-button>
-          <el-pagination v-model:current-page="turnPage" small layout="prev, pager, next" :page-size="50" :total="turnTotal" :disabled="sending || historyLoading" @current-change="openConversation(conversationId!, $event)" />
+          <el-pagination v-if="turnTotal > 50" v-model:current-page="turnPage" small layout="prev, pager, next" :page-size="50" :total="turnTotal" :disabled="sending || historyLoading" @current-change="openConversation(conversationId!, $event)" />
         </div>
       </div>
       <p v-if="conversationId && historyReadonly" class="archive-warn">此档案绑定田块 #{{ conversationFieldId ?? '无' }}，与当前选择不同。请先选择原田块再打开档案，或新建对话。</p>
@@ -681,8 +702,8 @@ onBeforeUnmount(() => {
       <div class="chat-messages-body" ref="chatBodyRef">
         <div v-if="showEmptyState" class="chat-empty">
           <el-icon class="chat-empty__icon"><ChatDotRound /></el-icon>
-          <p class="chat-empty__title">新的对话</p>
-          <p class="chat-empty__text">先在左侧选择田块和作物批次，再描述问题。回答会标出依据来自档案、天气、知识库还是模型推断；施药、施肥、采收与诊断类问题会建议转交农技专家。</p>
+          <p class="chat-empty__title">这块田有什么想问的？</p>
+          <p class="chat-empty__text">能不能打药、什么时候能采收、用过什么药，会直接按你的记录和天气回答。也可以问种植问题或上传病叶照片，拿不准时再转给农技专家。</p>
         </div>
         <div
           v-for="msg in messages"
@@ -699,14 +720,14 @@ onBeforeUnmount(() => {
           <!-- 消息体 -->
           <div class="msg-content-wrapper">
             <div class="msg-meta">
-              <span class="sender-name">{{ msg.role === 'user' ? '我' : 'AgriMind 资料分析（模型生成）' }}</span>
+              <span class="sender-name">{{ senderName(msg) }}</span>
               <span class="msg-time">{{ msg.time }}</span>
             </div>
 
             <!-- 普通文字回复或加载中 -->
             <div v-if="msg.loading" class="loading-bubble">
               <el-icon class="is-loading" style="font-size: 18px"><RefreshRight /></el-icon>
-              <span>正在依次读取田块档案、天气参考、农事履历并检索知识库候选...</span>
+              <span>正在查看这块田的记录和天气…</span>
             </div>
 
             <div v-else-if="msg.content" class="text-bubble">
@@ -715,71 +736,44 @@ onBeforeUnmount(() => {
 
             <!-- 结构化决策卡片 -->
             <div v-else-if="msg.decision" class="decision-card">
-              <!-- 核心裁决 Banner -->
-              <div
-                class="verdict-banner"
-                :class="msg.decision.can_proceed ? 'allow' : 'block'"
-              >
-                <div class="verdict-main">
-                  <el-icon class="verdict-icon">
-                    <InfoFilled v-if="msg.decision.can_proceed" />
-                    <Warning v-else />
-                  </el-icon>
-                  <div>
-                    <div class="verdict-title">
-                      {{ msg.decision.can_proceed ? '一般性说明（需现场核对，不是作业许可）' : '暂缓实施 · 需人工复核' }}
-                    </div>
-                    <div class="verdict-desc markdown-body" v-html="renderSafeMarkdown(msg.decision.conclusion)" />
-                  </div>
-                </div>
-
-                <div class="confidence-badge">
-                  <span class="conf-label">依据等级</span>
-                  <span class="conf-val">{{ evidenceLevelLabel(msg.decision.evidence_level) }}</span>
-                </div>
+              <div class="answer-main" :class="verdict(msg.decision)?.tone">
+                <div v-if="verdict(msg.decision)" class="answer-title">{{ verdict(msg.decision)?.title }}</div>
+                <div class="answer-text markdown-body" v-html="renderSafeMarkdown(conclusionText(msg.decision))" />
               </div>
 
-              <!-- 风险告警 -->
-              <div v-if="msg.decision.risks && msg.decision.risks.length > 0" class="card-section alert-section">
-                <div class="section-badge warn">
-                  <el-icon><Warning /></el-icon>
-                  <span>风险与缺失依据（{{ msg.decision.risks.length }}）</span>
-                </div>
-                <ul class="risk-list">
-                  <li v-for="(risk, rIdx) in msg.decision.risks" :key="rIdx"><div class="markdown-body" v-html="renderSafeMarkdown(risk)" /></li>
+              <div v-if="msg.decision.explanation" class="card-section">
+                <div class="section-title">模型补充<small>未经核验，仅供参考</small></div>
+                <div class="section-text markdown-body" v-html="renderSafeMarkdown(msg.decision.explanation)" />
+              </div>
+
+              <div v-if="reminders(msg.decision).length" class="card-section">
+                <div class="section-title">提醒</div>
+                <ul class="reminder-list">
+                  <li v-for="(item, index) in reminders(msg.decision)" :key="index"><div class="markdown-body" v-html="renderSafeMarkdown(item)" /></li>
                 </ul>
               </div>
 
-              <!-- 具体落地指导建议 -->
-              <div v-if="msg.decision.recommendations && msg.decision.recommendations.length > 0" class="card-section">
-                <div class="section-badge rec">
-                  <el-icon><CircleCheck /></el-icon>
-                  <span>模型给出的参考步骤（需结合现场与专家意见）</span>
-                </div>
+              <div v-if="msg.decision.recommendations?.length" class="card-section">
+                <div class="section-title">可以这样做</div>
                 <div class="rec-steps">
-                  <div
-                    v-for="(rec, idx) in msg.decision.recommendations"
-                    :key="idx"
-                    class="rec-step-item"
-                  >
+                  <div v-for="(rec, idx) in msg.decision.recommendations" :key="idx" class="rec-step-item">
                     <span class="step-num">{{ idx + 1 }}</span>
                     <div class="step-text markdown-body" v-html="renderSafeMarkdown(rec)" />
                   </div>
                 </div>
               </div>
 
-              <!-- 分析依据展开（来源为录入标注） -->
               <el-collapse class="details-collapse">
-                <el-collapse-item name="evidences">
-                  <template #title>
-                    <span class="collapse-title"><el-icon><Reading /></el-icon>分析依据（来源为录入标注，未自动核验）</span>
+                <el-collapse-item name="details" title="查看依据和处理过程">
+                  <template v-if="otherRisks(msg.decision).length">
+                    <div class="detail-title">其他说明</div>
+                    <ul class="reminder-list">
+                      <li v-for="(risk, index) in otherRisks(msg.decision)" :key="index"><div class="markdown-body" v-html="renderSafeMarkdown(risk)" /></li>
+                    </ul>
                   </template>
-                  <div v-if="msg.decision.evidences && msg.decision.evidences.length > 0" class="evidences-list">
-                    <div
-                      v-for="(evi, eIdx) in msg.decision.evidences"
-                      :key="eIdx"
-                      class="evidence-item"
-                    >
+                  <div class="detail-title">依据</div>
+                  <div v-if="msg.decision.evidences?.length" class="evidences-list">
+                    <div v-for="(evi, eIdx) in msg.decision.evidences" :key="eIdx" class="evidence-item">
                       <span class="evi-title">
                         <SourceBadge :kind="evidenceKind(evi)" />
                         <span>{{ evi.source || evi.standard_no || evi.title || '依据' }}</span>
@@ -787,52 +781,30 @@ onBeforeUnmount(() => {
                       <div class="evi-desc markdown-body" v-html="renderSafeMarkdown(evi.summary || evi.content || evi.desc || '')" />
                     </div>
                   </div>
-                  <div v-else class="text-muted">本次没有取得任何依据，结论仅为模型生成的一般性说明。</div>
-                </el-collapse-item>
-
-                <!-- 工具链调用审计日志 -->
-                <el-collapse-item name="traces">
-                  <template #title>
-                    <span class="collapse-title"><el-icon><Tools /></el-icon>处理步骤记录（{{ msg.decision.tool_traces?.length || 0 }} 步）</span>
+                  <div v-else class="evi-desc">这次没有用到田块记录或资料。</div>
+                  <template v-if="msg.decision.tool_traces?.length">
+                    <div class="detail-title">处理过程</div>
+                    <ul class="trace-list">
+                      <li v-for="(trace, tIdx) in msg.decision.tool_traces" :key="tIdx">
+                        {{ toolLabel(trace.tool_name) }}：{{ trace.status === 'success' ? '成功' : '失败' }}<template v-if="traceSummary(trace.result_summary)">，{{ traceSummary(trace.result_summary) }}</template>
+                      </li>
+                    </ul>
                   </template>
-                  <div class="tool-traces-list">
-                    <div
-                      v-for="(trace, tIdx) in msg.decision.tool_traces"
-                      :key="tIdx"
-                      class="trace-item"
-                    >
-                      <div class="trace-header">
-                        <span class="trace-tool-name"><code>{{ trace.tool_name }}</code></span>
-                        <el-tag size="small" :type="trace.status === 'success' ? 'success' : 'danger'">{{ trace.status === 'success' ? '成功' : '失败' }}</el-tag>
-                      </div>
-                      <div class="trace-body">
-                        <div class="trace-sub"><span class="tk">入参:</span> <code>{{ JSON.stringify(trace.arguments) }}</code></div>
-                        <div v-if="trace.execution_metadata?.effective_parameters" class="trace-sub"><span class="tk">本次检索参数:</span> <span>{{ JSON.stringify(trace.execution_metadata.effective_parameters) }}；候选 {{ trace.execution_metadata.eligible_candidates }} 条；{{ trace.execution_metadata.retrieval_path }}；来源标注未自动核验</span></div>
-                        <div class="trace-sub"><span class="tk">结果概要:</span> <span>{{ typeof trace.result_summary === 'object' ? JSON.stringify(trace.result_summary) : trace.result_summary }}</span></div>
-                      </div>
-                    </div>
-                  </div>
                 </el-collapse-item>
               </el-collapse>
-
-              <!-- 专家转接提示 -->
-              <div v-if="msg.decision.need_expert" class="expert-turn-notice">
-                <el-icon><InfoFilled /></el-icon>
-                <span>{{ msg.decision.consultation_id ? '已创建农业咨询，等待专家处理；专家答复会显示在本条下方。' : '建议农技专家复核，可转交本次提问。' }}</span>
-              </div>
             </div>
             <AuthenticatedImage v-if="msg.imageUrl" :src="msg.imageUrl" alt="本次提交的现场图片" style="max-width:240px;max-height:180px" />
-            <div v-if="msg.decision?.turn_id" class="consultation-feedback">
-              <template v-if="msg.decision.consultation_id || msg.consultation">
-                <p>{{ consultationStatus(msg.consultation?.status) }} · {{ msg.consultation?.id || msg.decision.consultation_id }}</p>
-                <div v-if="msg.consultation?.answer"><strong>专家答复：</strong><div class="markdown-body" v-html="renderSafeMarkdown(msg.consultation.answer)" /></div>
-                <p v-if="msg.consultation?.answer">{{ msg.consultation.workflow_verified ? `签署人：${msg.consultation.reviewer_name} · ${msg.consultation.reviewed_at}` : '历史答复缺少本流程签署凭据' }}。答复保留当时结论，不能自动视为当前作业许可。</p>
-                <el-button size="small" :loading="msg.busy" @click="refreshConsultation(msg)">刷新专家反馈</el-button>
+            <div v-if="msg.decision?.consultation_id || msg.consultation" class="consultation-feedback">
+              <p>{{ consultationStatus(msg.consultation?.status) }}<small> · 咨询编号 {{ String(msg.consultation?.id || msg.decision?.consultation_id).slice(0, 8) }}</small></p>
+              <template v-if="msg.consultation?.answer">
+                <strong>专家答复：</strong><div class="markdown-body" v-html="renderSafeMarkdown(msg.consultation.answer)" />
+                <p class="share-note">{{ msg.consultation.workflow_verified ? `签署人：${msg.consultation.reviewer_name} · ${localTime(msg.consultation.reviewed_at)}` : '这条较早的答复没有签署记录' }}。答复针对当时的情况，不等于现在的作业许可。</p>
               </template>
-              <template v-else>
-                <p class="share-note">转交后，专家可以看到：本次提问与模型分析、所附照片、所选田块档案与近期农事履历。</p>
-                <el-button size="small" type="primary" plain :loading="msg.busy" @click="consult(msg)">转交农技专家</el-button>
-              </template>
+              <el-button v-if="msg.consultation?.status !== 'resolved'" size="small" :loading="msg.busy" @click="refreshConsultation(msg)">刷新专家反馈</el-button>
+            </div>
+            <div v-else-if="msg.decision?.turn_id" class="expert-row">
+              <span v-if="suggestsExpert(msg.decision)">这个问题最好请农技专家再看一下。</span>
+              <el-button size="small" :loading="msg.busy" @click="consult(msg)">转交农技专家</el-button>
             </div>
           </div>
         </div>
@@ -882,7 +854,7 @@ onBeforeUnmount(() => {
           <el-input
             ref="inputRef"
             v-model="inputQuery"
-            placeholder="请输入农事咨询，如：明天上午是否适合喷洒晚疫病药剂？"
+            placeholder="直接问，例如：明天能打药吗？"
             :autosize="{ minRows: 1, maxRows: 4 }"
             type="textarea"
             resize="none"
@@ -1340,10 +1312,6 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.react-tag {
-  font-size: var(--app-text-xs);
-}
-
 .agent-desc {
   font-size: var(--app-text-xs);
   color: var(--app-text-secondary);
@@ -1456,120 +1424,79 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-.verdict-banner {
+.answer-main {
   padding: var(--app-space-4) var(--app-space-5);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+  border-left: 4px solid transparent;
 }
 
-.verdict-banner.allow {
-  background: var(--el-color-primary-light-9);
-  border-bottom: 1px solid var(--el-color-primary-light-7);
+.answer-main.stop {
+  border-left-color: var(--el-color-danger);
 }
 
-.verdict-banner.block {
-  background: var(--el-color-danger-light-9);
-  border-bottom: 1px solid var(--el-color-danger-light-7);
+.answer-main.caution {
+  border-left-color: var(--el-color-warning);
 }
 
-.verdict-main {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: flex-start;
-  gap: var(--app-space-3);
-}
-
-.verdict-main > div {
-  flex: 1;
-  min-width: 0;
-}
-
-.verdict-icon {
-  flex-shrink: 0;
-  font-size: 26px;
-  margin-top: 2px;
-}
-
-.verdict-banner.allow .verdict-icon {
-  color: var(--el-color-primary);
-}
-
-.verdict-banner.block .verdict-icon {
-  color: var(--el-color-danger);
-}
-
-.verdict-title {
-  font-size: var(--app-text-lg);
+.answer-title {
+  margin-bottom: var(--app-space-1);
+  font-size: var(--app-text-sm);
   font-weight: 700;
-  letter-spacing: -0.01em;
 }
 
-.verdict-banner.allow .verdict-title {
-  color: var(--el-color-primary-dark-2);
-}
-
-.verdict-banner.block .verdict-title {
+.answer-main.stop .answer-title {
   color: var(--el-color-danger-dark-2);
 }
 
-.verdict-desc {
-  font-size: var(--app-text-sm);
-  color: var(--app-text-secondary);
-  margin-top: 2px;
+.answer-main.caution .answer-title {
+  color: var(--el-color-warning-dark-2);
 }
 
-.confidence-badge {
-  flex-shrink: 0;
-  margin-left: var(--app-space-3);
-  text-align: right;
-}
-
-.conf-label {
-  display: block;
-  font-size: var(--app-text-xs);
-  color: var(--app-text-placeholder);
-}
-
-.conf-val {
-  font-size: var(--app-text-lg);
-  font-weight: 700;
+.answer-text {
+  font-size: var(--app-text-base);
+  line-height: 1.7;
   color: var(--app-text);
 }
 
 .card-section {
-  padding: 14px var(--app-space-4);
-  border-bottom: 1px solid var(--app-border-light);
+  padding: var(--app-space-3) var(--app-space-5);
+  border-top: 1px solid var(--app-border-light);
 }
 
-.card-section.alert-section {
-  background: var(--el-color-warning-light-9);
-}
-
-.section-badge {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.section-title,
+.detail-title {
+  margin-bottom: 6px;
   font-size: var(--app-text-sm);
   font-weight: 600;
-  margin-bottom: var(--app-space-2);
+  color: var(--app-text);
 }
 
-.section-badge.warn {
-  color: var(--el-color-warning);
+.section-title small {
+  margin-left: var(--app-space-2);
+  font-weight: 400;
+  color: var(--app-text-secondary);
 }
 
-.section-badge.rec {
-  color: var(--el-color-primary);
+.detail-title:not(:first-child) {
+  margin-top: var(--app-space-3);
 }
 
-.risk-list {
+.section-text {
+  font-size: var(--app-text-sm);
+  line-height: 1.7;
+  color: var(--app-text);
+}
+
+.reminder-list,
+.trace-list {
   margin: 0;
   padding-left: var(--app-space-5);
   font-size: var(--app-text-sm);
-  color: var(--el-color-warning-dark-2);
-  line-height: 1.5;
+  line-height: 1.6;
+  color: var(--app-text-secondary);
+}
+
+.trace-list {
+  font-size: var(--app-text-xs);
 }
 
 .rec-steps {
@@ -1603,13 +1530,35 @@ onBeforeUnmount(() => {
 
 .details-collapse {
   border: none;
-  padding: 0 var(--app-space-4);
+  border-top: 1px solid var(--app-border-light);
+  padding: 0 var(--app-space-5);
 }
 
-.collapse-title {
-  display: inline-flex;
+.details-collapse :deep(.el-collapse-item__header) {
+  color: var(--app-text-secondary);
+}
+
+.details-collapse :deep(.el-collapse-item__wrap),
+.details-collapse :deep(.el-collapse-item__header) {
+  border-bottom: none;
+}
+
+.expert-row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--app-space-2);
+  margin-top: var(--app-space-2);
+  font-size: var(--app-text-sm);
+  color: var(--app-text-secondary);
+}
+
+.consultation-feedback {
+  font-size: var(--app-text-sm);
+}
+
+.consultation-feedback p {
+  margin: 0 0 var(--app-space-2);
 }
 
 .evidences-list {
@@ -1690,51 +1639,6 @@ onBeforeUnmount(() => {
   margin: var(--app-space-1) 0 0;
   font-size: var(--app-text-xs);
   color: var(--app-text-secondary);
-}
-
-.tool-traces-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--app-space-2);
-}
-
-.trace-item {
-  background: var(--app-surface-2);
-  border: 1px solid var(--app-border-light);
-  border-radius: var(--app-radius-sm);
-  padding: var(--app-space-2) 10px;
-}
-
-.trace-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: var(--app-space-1);
-}
-
-.trace-tool-name {
-  font-size: var(--app-text-xs);
-  font-weight: 600;
-}
-
-.trace-body {
-  font-size: var(--app-text-xs);
-  color: var(--app-text-placeholder);
-}
-
-.trace-sub code {
-  color: var(--el-color-primary);
-}
-
-.expert-turn-notice {
-  background: var(--el-color-info-light-9);
-  border-top: 1px solid var(--el-color-info-light-7);
-  padding: 10px var(--app-space-4);
-  display: flex;
-  align-items: center;
-  gap: var(--app-space-2);
-  font-size: var(--app-text-xs);
-  color: var(--el-color-info-dark-2);
 }
 
 /* 底部输入框 */
@@ -1988,10 +1892,6 @@ onBeforeUnmount(() => {
     display: none;
   }
 
-  .react-tag {
-    display: none;
-  }
-
   .btn-text {
     display: none;
   }
@@ -2040,20 +1940,14 @@ onBeforeUnmount(() => {
     max-width: 100%;
   }
 
-  .verdict-banner {
-    padding: 10px var(--app-space-3);
+  .answer-main {
+    padding: var(--app-space-3) var(--app-space-4);
   }
 
-  .verdict-title {
-    font-size: var(--app-text-base);
-  }
-
-  .verdict-icon {
-    font-size: var(--app-text-2xl);
-  }
-
-  .confidence-badge {
-    margin-left: 6px;
+  .card-section,
+  .details-collapse {
+    padding-left: var(--app-space-4);
+    padding-right: var(--app-space-4);
   }
 
   .chat-messages-body {

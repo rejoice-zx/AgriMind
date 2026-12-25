@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { errorText } from '@/utils/errorText'
 import { newRequestId } from '@/utils/requestId'
 import { useAuthStore } from '@/stores/auth'
 import { getAgriConsultation, getConsultationContext, resolveAgriConsultation } from '@/api/agriHistory'
 import { draftOwnerKey, readScopedDraft, saveScopedDraft } from '@/utils/scopedDraft'
-import { validationMessage } from '@/utils/validationMessage'
 import type { AgriConsultation, ConsultationContext, ConsultationSubmission, LabelReviewEvidence, OperationReview, ReviewChecks } from '@/types/agriHistory'
 
 const props = defineProps<{ ticket: AgriConsultation }>()
@@ -59,7 +59,7 @@ async function readContext() {
       context.value = response.data
       if (response.data.snapshot.crop) form.value.crop = response.data.snapshot.crop.id
     }
-  } catch (error: any) { if (current === generation) ElMessage.error(validationMessage(error.response?.data?.detail || '读取复核资料失败')) }
+  } catch (error: any) { if (current === generation) ElMessage.error(errorText(error, '读取复核资料失败')) }
   finally { if (current === generation) loading.value = false }
 }
 function changeMode() { context.value = null; form.value.checks = emptyChecks(); form.value.outcome = 'needs_information'; form.value.products = [] }
@@ -155,7 +155,7 @@ async function retryOriginal() {
         }
       } catch { /* Keep the original request until its receipt can be read. */ }
     }
-    ElMessage.error(validationMessage(error.response?.data?.detail || error.message || '未取得回执，请查询原编号'))
+    ElMessage.error(errorText(error, '未取得回执，请查询原编号'))
   } finally { busy.value = false }
 }
 onBeforeUnmount(() => { alive = false; ++generation; emit('busy', false) })
