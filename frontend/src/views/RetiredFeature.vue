@@ -9,7 +9,7 @@ const home = computed(() => getFirstAccessibleRoute(auth.userRole) || '/dashboar
 
 <template>
   <div class="app-page retired">
-    <el-result icon="info" title="该功能已停用" sub-title="旧版客服对话、工作台和商品管理已不再提供；农场档案、农事履历、资料分析与专家会诊不受影响。">
+    <el-result icon="info" title="该功能已停用" sub-title="旧版客服对话、工作台和商品管理已不再提供；农场档案、农事履历、农事问答与专家会诊不受影响。">
       <template #extra>
         <router-link :to="home"><el-button type="primary">返回首页</el-button></router-link>
       </template>

@@ -589,7 +589,7 @@ onBeforeUnmount(() => {
             <li v-if="!blockedTasksCount && !sprayMissingPhi && !(activeCrop && activeCrop.growth_stage === '待核实')" class="todo-empty"><el-icon><CircleCheck /></el-icon><span>暂无需要处理的事项。</span></li>
           </ul>
           <div class="todo-actions">
-            <router-link to="/agri-chat"><el-button size="small">问资料分析</el-button></router-link>
+            <router-link to="/agri-chat"><el-button size="small">去农事问答</el-button></router-link>
             <router-link to="/diagnosis"><el-button size="small">上传病叶初诊</el-button></router-link>
           </div>
         </el-card>
